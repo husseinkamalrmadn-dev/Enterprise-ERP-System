@@ -1,17 +1,61 @@
 using Microsoft.EntityFrameworkCore;
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json.Serialization;
 
 namespace EnterpriseERP.API.Data
 {
+    public class AppUser
+    {
+        [Key]
+        public int Id { get; set; }
+
+        [Required]
+        [MaxLength(100)]
+        public string Username { get; set; } = string.Empty;
+
+        [Required]
+        [MaxLength(500)]
+        [JsonIgnore]
+        public string PasswordHash { get; set; } = string.Empty;
+
+        [Required]
+        [MaxLength(200)]
+        public string FullName { get; set; } = string.Empty;
+
+        [Required]
+        [MaxLength(30)]
+        public string Role { get; set; } = "User"; // Admin, Accountant, Sales, Warehouse, User
+
+        public bool IsActive { get; set; } = true;
+
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+    }
+
     public class Customer
     {
         [Key]
         public int CustomerID { get; set; }
+
+        [Required]
+        [MaxLength(200)]
         public string CustomerName { get; set; } = string.Empty;
+
+        [MaxLength(50)]
         public string? TaxNumber { get; set; }
+
+        [MaxLength(50)]
         public string? Phone { get; set; }
+
+        [MaxLength(200)]
         public string? Email { get; set; }
+
         public decimal CreditLimit { get; set; }
+
+        [Required]
+        [MaxLength(30)]
+        public string CustomerTier { get; set; } = "Retail"; // Retail, Wholesale, VIP
+
         public DateTime CreatedAt { get; set; } = DateTime.Now;
     }
 
@@ -21,8 +65,18 @@ namespace EnterpriseERP.API.Data
         public int ProductID { get; set; }
         public string SKU { get; set; } = string.Empty;
         public string ProductName { get; set; } = string.Empty;
+
+        // Flexible Multi-Price Tiers & Margin Control
+        public decimal? RetailPrice { get; set; }
+        public decimal? WholesalePrice { get; set; }
+        public decimal? SpecialPrice { get; set; }
+        public decimal MinAllowedPrice { get; set; }
+        public bool AllowCustomPrice { get; set; } = true;
+
+        // Legacy & Cost Pricing (retained for backward compatibility & margin tracking)
         public decimal UnitPrice { get; set; }
         public decimal CostPrice { get; set; }
+
         [Range(0, int.MaxValue, ErrorMessage = "كمية المخزون يجب ألا تكون سالبة")]
         public int StockQuantity { get; set; } = 0;
         public int ReorderLevel { get; set; } = 10;
@@ -56,6 +110,21 @@ namespace EnterpriseERP.API.Data
         public DateTime OrderDate { get; set; } = DateTime.Now;
         public string Status { get; set; } = "Confirmed";
         public decimal TotalAmount { get; set; }
+
+        public int? SalesmanId { get; set; }
+        public AppUser? Salesman { get; set; }
+
+        [Required]
+        [MaxLength(10)]
+        public string CurrencyCode { get; set; } = "KWD"; // KWD, SAR, EGP, USD
+
+        public decimal ExchangeRate { get; set; } = 1m;
+        public decimal TaxRate { get; set; } = 0m;
+        public decimal TaxAmount { get; set; } = 0m;
+        public decimal BaseCurrencyTotal { get; set; } = 0m;
+
+        [NotMapped]
+        public List<SalesOrderItem>? Items { get; set; }
     }
 
     public class SalesOrderItem
@@ -67,6 +136,13 @@ namespace EnterpriseERP.API.Data
         public decimal Quantity { get; set; }
         public decimal UnitPrice { get; set; }
         public decimal Discount { get; set; }
+
+        [Required]
+        [MaxLength(30)]
+        public string PriceTierUsed { get; set; } = "Retail"; // Retail, Wholesale, Special, Custom
+
+        public decimal UnitCostAtSale { get; set; }
+        public decimal LineProfit { get; set; }
     }
 
     // MODULE 1: Suppliers & Purchases
@@ -107,17 +183,255 @@ namespace EnterpriseERP.API.Data
         public decimal UnitPrice { get; set; }
     }
 
-    // MODULE 2: Accounting & Finance
+    // MODULE 2: Core Accounting & Finance
+    public class Account
+    {
+        [Key]
+        public int AccountID { get; set; }
+
+        [Required]
+        [MaxLength(50)]
+        public string AccountCode { get; set; } = string.Empty;
+
+        [Required]
+        [MaxLength(200)]
+        public string AccountNameAr { get; set; } = string.Empty;
+
+        [MaxLength(200)]
+        public string AccountNameEn { get; set; } = string.Empty;
+
+        [NotMapped, JsonIgnore]
+        public string NameAr { get => AccountNameAr; set => AccountNameAr = value; }
+
+        [NotMapped, JsonIgnore]
+        public string NameEn { get => AccountNameEn; set => AccountNameEn = value; }
+
+        [Required]
+        [MaxLength(30)]
+        public string AccountType { get; set; } = "Asset"; // Asset, Liability, Equity, Revenue, Expense
+
+        [Required]
+        [MaxLength(10)]
+        public string NormalBalance { get; set; } = "Debit"; // Debit, Credit
+
+        public int? ParentAccountId { get; set; }
+        public Account? ParentAccount { get; set; }
+        public ICollection<Account> SubAccounts { get; set; } = new List<Account>();
+        public bool IsPostingAllowed { get; set; } = true;
+        public bool IsActive { get; set; } = true;
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+    }
+
+    public class CostCenter
+    {
+        [Key]
+        public int CostCenterID { get; set; }
+
+        [Required]
+        [MaxLength(50)]
+        public string Code { get; set; } = string.Empty;
+
+        [Required]
+        [MaxLength(200)]
+        public string Name { get; set; } = string.Empty;
+
+        public bool IsActive { get; set; } = true;
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+    }
+
     public class JournalEntry
     {
         [Key]
         public int EntryID { get; set; }
+
+        [MaxLength(50)]
+        public string? EntryNumber { get; set; }
+
         public DateTime TransactionDate { get; set; } = DateTime.Now;
+
+        [Required]
+        [MaxLength(1000)]
         public string Description { get; set; } = string.Empty;
+
         public decimal Amount { get; set; }
-        public string Type { get; set; } = "Expense"; // Income, Expense, Purchase, Sale
+
+        [MaxLength(30)]
+        public string Type { get; set; } = "Expense"; // Income, Expense, Purchase, Sale, SaleReturn, Receipt, Payment, General
+
+        [MaxLength(30)]
+        public string Status { get; set; } = "Posted"; // Draft, Posted, Reversed
+
+        public bool IsPosted { get; set; } = true;
+
+        [MaxLength(100)]
         public string? ReferenceNumber { get; set; }
+
+        [MaxLength(50)]
+        public string? SourceDocument { get; set; } // SalesInvoice, SalesReturn, PurchaseOrder, Receipt, Payment, Manual, ManualReverse
+
+        public int? SourceDocumentID { get; set; }
+
+        [MaxLength(100)]
         public string? CreatedBy { get; set; } = "System Admin";
+
+        public ICollection<JournalEntryLine> Lines { get; set; } = new List<JournalEntryLine>();
+
+        [NotMapped, JsonIgnore]
+        public DateTime EntryDate { get => TransactionDate; set => TransactionDate = value; }
+
+        [NotMapped, JsonIgnore]
+        public string? ReferenceType { get => SourceDocument; set => SourceDocument = value; }
+
+        [NotMapped, JsonIgnore]
+        public int? ReferenceId { get => SourceDocumentID; set => SourceDocumentID = value; }
+    }
+
+    public class JournalEntryLine
+    {
+        [Key]
+        public int LineID { get; set; }
+        public int JournalEntryID { get; set; }
+        public JournalEntry? JournalEntry { get; set; }
+        public int AccountID { get; set; }
+        public Account? Account { get; set; }
+        public decimal Debit { get; set; }
+        public decimal Credit { get; set; }
+
+        [MaxLength(500)]
+        public string? Description { get; set; }
+
+        public int? CostCenterID { get; set; }
+        public CostCenter? CostCenter { get; set; }
+
+        [NotMapped, JsonIgnore]
+        public int AccountId { get => AccountID; set => AccountID = value; }
+
+        [NotMapped, JsonIgnore]
+        public int? CostCenterId { get => CostCenterID; set => CostCenterID = value; }
+
+        [NotMapped, JsonIgnore]
+        public string? Memo { get => Description; set => Description = value; }
+    }
+
+    // Commercial Invoices & Sales Cycle (Quotation -> SalesOrder -> Invoice -> CreditNote)
+    public class Invoice
+    {
+        [Key]
+        public int InvoiceID { get; set; }
+
+        [Required]
+        [MaxLength(50)]
+        public string InvoiceNumber { get; set; } = string.Empty;
+
+        [Required]
+        [MaxLength(30)]
+        public string DocumentType { get; set; } = "Invoice"; // Quotation, SalesOrder, Invoice, CreditNote
+
+        [MaxLength(100)]
+        public string? ReferenceNumber { get; set; }
+
+        public int? RelatedInvoiceID { get; set; }
+        public Invoice? RelatedInvoice { get; set; }
+        public int CustomerID { get; set; }
+        public Customer? Customer { get; set; }
+
+        [MaxLength(50)]
+        public string? CustomerTaxNumber { get; set; }
+
+        public int? BranchID { get; set; }
+        public int WarehouseID { get; set; }
+        public Warehouse? Warehouse { get; set; }
+        public int? CostCenterID { get; set; }
+        public CostCenter? CostCenter { get; set; }
+
+        public int? SalesmanId { get; set; }
+        public AppUser? Salesman { get; set; }
+
+        [Required]
+        [MaxLength(10)]
+        public string CurrencyCode { get; set; } = "KWD"; // KWD, SAR, EGP, USD
+
+        public decimal ExchangeRate { get; set; } = 1m;
+        public decimal TaxRate { get; set; } = 0m;
+        public decimal TaxAmount { get; set; } = 0m;
+        public decimal BaseCurrencyTotal { get; set; } = 0m;
+
+        public DateTime IssueDate { get; set; } = DateTime.Now;
+        public DateTime DueDate { get; set; } = DateTime.Now.AddDays(30);
+
+        [MaxLength(30)]
+        public string PaymentTerms { get; set; } = "Cash"; // Cash, Net15, Net30, Net60
+
+        [MaxLength(30)]
+        public string Status { get; set; } = "Issued"; // Draft, Confirmed, Issued, Partially Paid, Paid, Voided/Returned
+
+        public decimal SubTotal { get; set; }
+
+        [MaxLength(30)]
+        public string DiscountType { get; set; } = "Fixed"; // Fixed, Percentage
+
+        public decimal DiscountRate { get; set; }
+        public decimal TotalDiscount { get; set; }
+        public decimal TotalTax { get; set; }
+        public decimal GrandTotal { get; set; }
+        public decimal PaidAmount { get; set; }
+        public decimal RemainingBalance { get; set; }
+
+        [MaxLength(1000)]
+        public string? Notes { get; set; }
+
+        [MaxLength(100)]
+        public string CreatedBy { get; set; } = "System Admin";
+
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+        public ICollection<InvoiceItem> Items { get; set; } = new List<InvoiceItem>();
+
+        [NotMapped, JsonIgnore]
+        public int? BranchId { get => BranchID; set => BranchID = value; }
+
+        [NotMapped]
+        public decimal TotalCost => Math.Round(Items?.Sum(i => i.Quantity * i.CostPrice) ?? 0m, 2);
+
+        [NotMapped]
+        public decimal GrossProfit => Math.Round((SubTotal - TotalDiscount) - TotalCost, 2);
+
+        [NotMapped]
+        public decimal ProfitMarginPercent => (SubTotal - TotalDiscount) > 0
+            ? Math.Round((GrossProfit / (SubTotal - TotalDiscount)) * 100m, 2)
+            : 0m;
+    }
+
+    public class InvoiceItem
+    {
+        [Key]
+        public int InvoiceItemID { get; set; }
+        public int InvoiceID { get; set; }
+        public Invoice? Invoice { get; set; }
+        public int ProductID { get; set; }
+        public Product? Product { get; set; }
+
+        [MaxLength(500)]
+        public string? Description { get; set; }
+
+        public decimal Quantity { get; set; }
+        public decimal UnitPrice { get; set; }
+        public decimal CostPrice { get; set; }
+        public decimal DiscountRate { get; set; }
+        public decimal DiscountAmount { get; set; }
+        public decimal TaxRate { get; set; } = 14m;
+        public decimal TaxAmount { get; set; }
+        public decimal LineTotal { get; set; }
+        public decimal ProfitMargin { get; set; }
+
+        [Required]
+        [MaxLength(30)]
+        public string PriceTierUsed { get; set; } = "Retail"; // Retail, Wholesale, Special, Custom
+
+        public decimal UnitCostAtSale { get; set; }
+        public decimal LineProfit { get; set; }
+
+        [NotMapped, JsonIgnore]
+        public decimal LineDiscount { get => DiscountAmount; set => DiscountAmount = value; }
     }
 
     // MODULE 3: HR & Payroll
@@ -153,32 +467,54 @@ namespace EnterpriseERP.API.Data
     {
         [Key]
         public int LogID { get; set; }
-        public string Action { get; set; } = string.Empty; // CREATE, UPDATE, DELETE, STOCK_SYNC
-        public string EntityName { get; set; } = string.Empty; // Product, Customer, Supplier, SalesOrder, etc.
+
+        [Required]
+        [MaxLength(50)]
+        public string Action { get; set; } = string.Empty; // CREATE, UPDATE, DELETE, APPROVE, REVERSE, CONVERT, STOCK_SYNC, PAYMENT
+
+        [Required]
+        [MaxLength(50)]
+        public string EntityName { get; set; } = string.Empty; // Product, Customer, Supplier, SalesOrder, Invoice, JournalEntry, Account, CostCenter, AppUser
+
+        [Required]
+        [MaxLength(50)]
         public string EntityID { get; set; } = string.Empty;
+
         public DateTime Timestamp { get; set; } = DateTime.Now;
+
+        [Required]
+        [MaxLength(100)]
         public string PerformedBy { get; set; } = "System Admin";
+
+        [MaxLength(1000)]
         public string? Details { get; set; }
+
+        [NotMapped, JsonIgnore]
+        public string EntityId { get => EntityID; set => EntityID = value; }
+
+        [NotMapped, JsonIgnore]
+        public string? Summary { get => Details; set => Details = value; }
     }
 
     public class SystemSetting
     {
         [Key]
         public int SettingID { get; set; }
-        public string CompanyName { get; set; } = "مؤسسة الأفق الذكية للتجارة والخدمات اللوجستية";
+        public string CompanyName { get; set; } = "New Trina Company | شركة نيو ترينا";
         public string? CompanyLogoUrl { get; set; }
         public string? TaxNumber { get; set; } = "310458923100003";
-        public string? CurrencySymbol { get; set; } = "ج.م";
-        public string? Phone { get; set; } = "+20 100 123 4567";
-        public string? Email { get; set; } = "info@alofoq-erp.com";
-        public string? Address { get; set; } = "القاهرة، مصر";
-        public string? CommercialRegister { get; set; } = "1049283";
+        public string? CurrencySymbol { get; set; } = "د.ك";
+        public string? Phone { get; set; } = "+965 2200 1234";
+        public string? Email { get; set; } = "info@newtrina.com";
+        public string? Address { get; set; } = "مدينة الكويت، دولة الكويت";
+        public string? CommercialRegister { get; set; } = "CR-1049283";
     }
 
     public class AppDbContext : DbContext
     {
         public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 
+        public DbSet<AppUser> AppUsers => Set<AppUser>();
         public DbSet<Customer> Customers => Set<Customer>();
         public DbSet<Product> Products => Set<Product>();
         public DbSet<Warehouse> Warehouses => Set<Warehouse>();
@@ -186,13 +522,26 @@ namespace EnterpriseERP.API.Data
         public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
         public DbSet<SalesOrderItem> SalesOrderItems => Set<SalesOrderItem>();
 
-        // New Core Business Modules
+        // Core Accounting & Cost Centers
+        public DbSet<Account> Accounts => Set<Account>();
+        public DbSet<CostCenter> CostCenters => Set<CostCenter>();
+        public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();
+        public DbSet<JournalEntryLine> JournalEntryLines => Set<JournalEntryLine>();
+
+        // Commercial Invoices & Sales Cycle
+        public DbSet<Invoice> Invoices => Set<Invoice>();
+        public DbSet<InvoiceItem> InvoiceItems => Set<InvoiceItem>();
+
+        // Suppliers & Purchases
         public DbSet<Supplier> Suppliers => Set<Supplier>();
         public DbSet<PurchaseOrder> PurchaseOrders => Set<PurchaseOrder>();
         public DbSet<PurchaseOrderItem> PurchaseOrderItems => Set<PurchaseOrderItem>();
-        public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();
+
+        // HR & Payroll
         public DbSet<Employee> Employees => Set<Employee>();
         public DbSet<Payroll> Payroll => Set<Payroll>();
+
+        // Audit Logs & Settings
         public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
         public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
 
@@ -200,27 +549,205 @@ namespace EnterpriseERP.API.Data
         {
             base.OnModelCreating(modelBuilder);
 
+            // System Users
+            modelBuilder.Entity<AppUser>()
+                .HasIndex(u => u.Username)
+                .IsUnique();
+
+            modelBuilder.Entity<AppUser>()
+                .HasIndex(u => u.Role);
+
             // Configure Decimal precision for SQL Server
             modelBuilder.Entity<Customer>().Property(c => c.CreditLimit).HasPrecision(18, 2);
-            
+
             modelBuilder.Entity<Product>().Property(p => p.UnitPrice).HasPrecision(18, 2);
-            modelBuilder.Entity<Product>().Property(p => p.CostPrice).HasPrecision(18, 2);
-            
+            modelBuilder.Entity<Product>().Property(p => p.RetailPrice).HasPrecision(18, 3);
+            modelBuilder.Entity<Product>().Property(p => p.WholesalePrice).HasPrecision(18, 3);
+            modelBuilder.Entity<Product>().Property(p => p.SpecialPrice).HasPrecision(18, 3);
+            modelBuilder.Entity<Product>().Property(p => p.MinAllowedPrice).HasPrecision(18, 3);
+            modelBuilder.Entity<Product>().Property(p => p.CostPrice).HasPrecision(18, 3);
+
             modelBuilder.Entity<ProductStock>().Property(ps => ps.QuantityOnHand).HasPrecision(18, 2);
             modelBuilder.Entity<ProductStock>().Property(ps => ps.QuantityReserved).HasPrecision(18, 2);
-            
+
             modelBuilder.Entity<SalesOrder>().Property(so => so.TotalAmount).HasPrecision(18, 2);
-            
+            modelBuilder.Entity<SalesOrder>().Property(so => so.ExchangeRate).HasPrecision(18, 6);
+            modelBuilder.Entity<SalesOrder>().Property(so => so.TaxRate).HasPrecision(5, 2);
+            modelBuilder.Entity<SalesOrder>().Property(so => so.TaxAmount).HasPrecision(18, 3);
+            modelBuilder.Entity<SalesOrder>().Property(so => so.BaseCurrencyTotal).HasPrecision(18, 3);
+
+            modelBuilder.Entity<SalesOrder>()
+                .HasOne(so => so.Salesman)
+                .WithMany()
+                .HasForeignKey(so => so.SalesmanId)
+                .OnDelete(DeleteBehavior.SetNull);
+
             modelBuilder.Entity<SalesOrderItem>().Property(soi => soi.Quantity).HasPrecision(18, 2);
             modelBuilder.Entity<SalesOrderItem>().Property(soi => soi.UnitPrice).HasPrecision(18, 2);
             modelBuilder.Entity<SalesOrderItem>().Property(soi => soi.Discount).HasPrecision(18, 2);
+            modelBuilder.Entity<SalesOrderItem>().Property(soi => soi.UnitCostAtSale).HasPrecision(18, 3);
+            modelBuilder.Entity<SalesOrderItem>().Property(soi => soi.LineProfit).HasPrecision(18, 3);
 
             modelBuilder.Entity<PurchaseOrder>().Property(po => po.TotalAmount).HasPrecision(18, 2);
             modelBuilder.Entity<PurchaseOrder>().Property(po => po.UnitPrice).HasPrecision(18, 2);
             modelBuilder.Entity<PurchaseOrderItem>().Property(poi => poi.UnitPrice).HasPrecision(18, 2);
 
             modelBuilder.Entity<JournalEntry>().Property(je => je.Amount).HasPrecision(18, 2);
+            modelBuilder.Entity<JournalEntryLine>().Property(jel => jel.Debit).HasPrecision(18, 2);
+            modelBuilder.Entity<JournalEntryLine>().Property(jel => jel.Credit).HasPrecision(18, 2);
 
+            // Accounts hierarchy & indexes
+            modelBuilder.Entity<Account>()
+                .HasOne(a => a.ParentAccount)
+                .WithMany(a => a.SubAccounts)
+                .HasForeignKey(a => a.ParentAccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Account>()
+                .HasIndex(a => a.AccountCode)
+                .IsUnique();
+
+            modelBuilder.Entity<Account>()
+                .HasIndex(a => a.AccountType);
+
+            modelBuilder.Entity<Account>()
+                .HasIndex(a => a.IsActive);
+
+            modelBuilder.Entity<CostCenter>()
+                .HasIndex(c => c.Code)
+                .IsUnique();
+
+            // Journal Entry indexes
+            modelBuilder.Entity<JournalEntry>()
+                .HasIndex(j => j.EntryNumber)
+                .IsUnique()
+                .HasFilter("[EntryNumber] IS NOT NULL");
+
+            modelBuilder.Entity<JournalEntry>()
+                .HasIndex(j => j.TransactionDate);
+
+            modelBuilder.Entity<JournalEntry>()
+                .HasIndex(j => j.IsPosted);
+
+            modelBuilder.Entity<JournalEntry>()
+                .HasIndex(j => j.Status);
+
+            modelBuilder.Entity<JournalEntry>()
+                .HasIndex(j => new { j.SourceDocument, j.SourceDocumentID });
+
+            // Journal Entry Lines relationship
+            modelBuilder.Entity<JournalEntryLine>()
+                .HasOne(l => l.JournalEntry)
+                .WithMany(j => j.Lines)
+                .HasForeignKey(l => l.JournalEntryID)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<JournalEntryLine>()
+                .HasOne(l => l.Account)
+                .WithMany()
+                .HasForeignKey(l => l.AccountID)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<JournalEntryLine>()
+                .HasOne(l => l.CostCenter)
+                .WithMany()
+                .HasForeignKey(l => l.CostCenterID)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Invoices mappings & precisions
+            modelBuilder.Entity<Invoice>().Property(i => i.SubTotal).HasPrecision(18, 2);
+            modelBuilder.Entity<Invoice>().Property(i => i.DiscountRate).HasPrecision(18, 2);
+            modelBuilder.Entity<Invoice>().Property(i => i.TotalDiscount).HasPrecision(18, 2);
+            modelBuilder.Entity<Invoice>().Property(i => i.TotalTax).HasPrecision(18, 2);
+            modelBuilder.Entity<Invoice>().Property(i => i.GrandTotal).HasPrecision(18, 2);
+            modelBuilder.Entity<Invoice>().Property(i => i.PaidAmount).HasPrecision(18, 2);
+            modelBuilder.Entity<Invoice>().Property(i => i.RemainingBalance).HasPrecision(18, 2);
+            modelBuilder.Entity<Invoice>().Property(i => i.ExchangeRate).HasPrecision(18, 6);
+            modelBuilder.Entity<Invoice>().Property(i => i.TaxRate).HasPrecision(5, 2);
+            modelBuilder.Entity<Invoice>().Property(i => i.TaxAmount).HasPrecision(18, 3);
+            modelBuilder.Entity<Invoice>().Property(i => i.BaseCurrencyTotal).HasPrecision(18, 3);
+
+            modelBuilder.Entity<Customer>()
+                .HasIndex(c => c.CustomerTier);
+
+            modelBuilder.Entity<Invoice>()
+                .HasIndex(i => i.InvoiceNumber)
+                .IsUnique();
+
+            modelBuilder.Entity<Invoice>()
+                .HasIndex(i => i.DocumentType);
+
+            modelBuilder.Entity<Invoice>()
+                .HasIndex(i => i.Status);
+
+            modelBuilder.Entity<Invoice>()
+                .HasIndex(i => i.IssueDate);
+
+            modelBuilder.Entity<AuditLog>()
+                .HasIndex(al => al.Action);
+
+            modelBuilder.Entity<AuditLog>()
+                .HasIndex(al => al.EntityName);
+
+            modelBuilder.Entity<AuditLog>()
+                .HasIndex(al => al.Timestamp);
+
+            modelBuilder.Entity<Invoice>()
+                .HasOne(i => i.Customer)
+                .WithMany()
+                .HasForeignKey(i => i.CustomerID)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Invoice>()
+                .HasOne(i => i.Warehouse)
+                .WithMany()
+                .HasForeignKey(i => i.WarehouseID)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Invoice>()
+                .HasOne(i => i.CostCenter)
+                .WithMany()
+                .HasForeignKey(i => i.CostCenterID)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Invoice>()
+                .HasOne(i => i.RelatedInvoice)
+                .WithMany()
+                .HasForeignKey(i => i.RelatedInvoiceID)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Invoice>()
+                .HasOne(i => i.Salesman)
+                .WithMany()
+                .HasForeignKey(i => i.SalesmanId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            // Invoice Items mappings & precisions
+            modelBuilder.Entity<InvoiceItem>().Property(ii => ii.Quantity).HasPrecision(18, 2);
+            modelBuilder.Entity<InvoiceItem>().Property(ii => ii.UnitPrice).HasPrecision(18, 2);
+            modelBuilder.Entity<InvoiceItem>().Property(ii => ii.CostPrice).HasPrecision(18, 2);
+            modelBuilder.Entity<InvoiceItem>().Property(ii => ii.DiscountRate).HasPrecision(18, 2);
+            modelBuilder.Entity<InvoiceItem>().Property(ii => ii.DiscountAmount).HasPrecision(18, 2);
+            modelBuilder.Entity<InvoiceItem>().Property(ii => ii.TaxRate).HasPrecision(18, 2);
+            modelBuilder.Entity<InvoiceItem>().Property(ii => ii.TaxAmount).HasPrecision(18, 2);
+            modelBuilder.Entity<InvoiceItem>().Property(ii => ii.LineTotal).HasPrecision(18, 2);
+            modelBuilder.Entity<InvoiceItem>().Property(ii => ii.ProfitMargin).HasPrecision(18, 2);
+            modelBuilder.Entity<InvoiceItem>().Property(ii => ii.UnitCostAtSale).HasPrecision(18, 3);
+            modelBuilder.Entity<InvoiceItem>().Property(ii => ii.LineProfit).HasPrecision(18, 3);
+
+            modelBuilder.Entity<InvoiceItem>()
+                .HasOne(ii => ii.Invoice)
+                .WithMany(i => i.Items)
+                .HasForeignKey(ii => ii.InvoiceID)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<InvoiceItem>()
+                .HasOne(ii => ii.Product)
+                .WithMany()
+                .HasForeignKey(ii => ii.ProductID)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Employee & Payroll precisions
             modelBuilder.Entity<Employee>().Property(e => e.BasicSalary).HasPrecision(18, 2);
 
             modelBuilder.Entity<Payroll>().Property(p => p.Bonus).HasPrecision(18, 2);

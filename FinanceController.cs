@@ -11,10 +11,12 @@ namespace EnterpriseERP.API.Controllers
     public class FinanceController : ControllerBase
     {
         private readonly AppDbContext _context;
+        private readonly IAccountingService _accountingService;
 
-        public FinanceController(AppDbContext context)
+        public FinanceController(AppDbContext context, IAccountingService accountingService)
         {
             _context = context;
+            _accountingService = accountingService;
         }
 
         // 1. GET: api/Finance/Summary
@@ -134,9 +136,17 @@ namespace EnterpriseERP.API.Controllers
             [FromQuery] DateTime? startDate = null,
             [FromQuery] DateTime? endDate = null,
             [FromQuery] string? type = null,
+            [FromQuery] string? status = null,
+            [FromQuery] bool? isPosted = null,
             [FromQuery] string? search = null)
         {
-            var query = _context.JournalEntries.AsNoTracking().AsQueryable();
+            var query = _context.JournalEntries
+                .AsNoTracking()
+                .Include(j => j.Lines)
+                    .ThenInclude(l => l.Account)
+                .Include(j => j.Lines)
+                    .ThenInclude(l => l.CostCenter)
+                .AsQueryable();
 
             if (startDate.HasValue)
             {
@@ -155,11 +165,23 @@ namespace EnterpriseERP.API.Controllers
                 query = query.Where(j => j.Type.ToLower() == t);
             }
 
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                var st = status.Trim().ToLower();
+                query = query.Where(j => j.Status.ToLower() == st);
+            }
+
+            if (isPosted.HasValue)
+            {
+                query = query.Where(j => j.IsPosted == isPosted.Value);
+            }
+
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var s = search.Trim().ToLower();
-                query = query.Where(j => 
-                    j.Description.ToLower().Contains(s) || 
+                query = query.Where(j =>
+                    j.Description.ToLower().Contains(s) ||
+                    (j.EntryNumber != null && j.EntryNumber.ToLower().Contains(s)) ||
                     (j.ReferenceNumber != null && j.ReferenceNumber.ToLower().Contains(s)) ||
                     (j.CreatedBy != null && j.CreatedBy.ToLower().Contains(s)));
             }
@@ -176,60 +198,52 @@ namespace EnterpriseERP.API.Controllers
                 return BadRequest(new { message = "معرّف القيد غير صالح." });
             }
 
-            var entry = await _context.JournalEntries.FindAsync(id);
+            var entry = await _context.JournalEntries
+                .AsNoTracking()
+                .Include(j => j.Lines)
+                    .ThenInclude(l => l.Account)
+                .Include(j => j.Lines)
+                    .ThenInclude(l => l.CostCenter)
+                .FirstOrDefaultAsync(j => j.EntryID == id);
+
             if (entry == null)
             {
                 return NotFound(new { message = $"القيد المالي #{id} غير موجود." });
             }
 
-            return entry;
+            return Ok(entry);
         }
 
-        // 4. POST: api/Finance/Entries
+        // 4. POST: api/Finance/Entries - Create manual balanced double-entry journal entry
         [HttpPost("Entries")]
-        public async Task<ActionResult<JournalEntry>> PostJournalEntry([FromBody] JournalEntry entry)
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
+        public async Task<ActionResult<JournalEntry>> PostJournalEntry([FromBody] CreateJournalVoucherDto dto)
         {
             if (!ModelState.IsValid)
             {
                 return BadRequest(ModelState);
             }
 
-            if (string.IsNullOrWhiteSpace(entry.Description))
+            try
             {
-                return BadRequest(new { message = "بيان القيد المالي مطلوب إجبارياً." });
-            }
+                var entry = MapVoucherDto(dto);
+                if (string.IsNullOrWhiteSpace(entry.Description))
+                {
+                    return BadRequest(new { message = "بيان القيد المالي مطلوب إجبارياً." });
+                }
 
-            if (entry.Amount <= 0)
+                var posted = await _accountingService.PostJournalVoucherAsync(entry, entry.CreatedBy ?? "System Admin");
+                return CreatedAtAction(nameof(GetJournalEntry), new { id = posted.EntryID }, posted);
+            }
+            catch (InvalidOperationException ex)
             {
-                return BadRequest(new { message = "مبلغ القيد يجب أن يكون أكبر من صفر." });
+                return BadRequest(new { message = ex.Message });
             }
-
-            if (string.IsNullOrWhiteSpace(entry.Type))
-            {
-                entry.Type = "Expense";
-            }
-
-            if (entry.TransactionDate == default)
-            {
-                entry.TransactionDate = DateTime.Now;
-            }
-
-            _context.JournalEntries.Add(entry);
-            await _context.SaveChangesAsync();
-
-            await AuditHelper.LogAsync(
-                _context,
-                "CREATE",
-                "JournalEntry",
-                entry.EntryID.ToString(),
-                $"تم إضافة قيد مالي ({entry.Type}): {entry.Description} بمبلغ {entry.Amount:N2} ج.م"
-            );
-
-            return CreatedAtAction(nameof(GetJournalEntry), new { id = entry.EntryID }, entry);
         }
 
-        // 5. PUT: api/Finance/Entries/5 - Safe scalar update
+        // 5. PUT: api/Finance/Entries/5 - Safe scalar update (legacy entries without GL lines only)
         [HttpPut("Entries/{id:int}")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
         public async Task<IActionResult> PutJournalEntry(int id, [FromBody] JournalEntry entry)
         {
             if (id <= 0)
@@ -237,10 +251,18 @@ namespace EnterpriseERP.API.Controllers
                 return BadRequest(new { message = "معرّف القيد غير صالح." });
             }
 
-            var existing = await _context.JournalEntries.FindAsync(id);
+            var existing = await _context.JournalEntries
+                .Include(j => j.Lines)
+                .FirstOrDefaultAsync(j => j.EntryID == id);
+
             if (existing == null)
             {
                 return NotFound(new { message = $"القيد المالي #{id} غير موجود." });
+            }
+
+            if (existing.IsPosted && existing.Lines.Any())
+            {
+                return BadRequest(new { message = "لا يمكن تعديل قيد محاسبي مرحّل في دفتر الأستاذ العام. يمكنك عكس القيد وإنشاء قيد جديد بدلاً من ذلك." });
             }
 
             if (entry.Amount <= 0)
@@ -270,6 +292,7 @@ namespace EnterpriseERP.API.Controllers
 
         // 6. DELETE: api/Finance/Entries/5
         [HttpDelete("Entries/{id:int}")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
         public async Task<IActionResult> DeleteJournalEntry(int id)
         {
             if (id <= 0)
@@ -277,10 +300,18 @@ namespace EnterpriseERP.API.Controllers
                 return BadRequest(new { message = "معرّف القيد غير صالح." });
             }
 
-            var entry = await _context.JournalEntries.FindAsync(id);
+            var entry = await _context.JournalEntries
+                .Include(j => j.Lines)
+                .FirstOrDefaultAsync(j => j.EntryID == id);
+
             if (entry == null)
             {
                 return NotFound(new { message = $"القيد المالي #{id} غير موجود." });
+            }
+
+            if (entry.IsPosted && entry.Lines.Any())
+            {
+                return BadRequest(new { message = "لا يمكن حذف قيد محاسبي مرحّل. يرجى استخدام وظيفة عكس القيد (Reverse) للحفاظ على سلامة التدقيق المالي." });
             }
 
             _context.JournalEntries.Remove(entry);
@@ -296,6 +327,210 @@ namespace EnterpriseERP.API.Controllers
 
             return NoContent();
         }
+
+        // 7. GET: api/Finance/TrialBalance - ميزان المراجعة
+        [HttpGet("TrialBalance")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
+        public async Task<ActionResult<TrialBalanceReportDto>> GetTrialBalance(
+            [FromQuery] DateTime? startDate = null,
+            [FromQuery] DateTime? endDate = null)
+        {
+            var report = await _accountingService.GetTrialBalanceAsync(startDate, endDate);
+            return Ok(report);
+        }
+
+        // 8. GET: api/Finance/IncomeStatement - قائمة الدخل
+        [HttpGet("IncomeStatement")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
+        public async Task<ActionResult<IncomeStatementReportDto>> GetIncomeStatement(
+            [FromQuery] DateTime? startDate = null,
+            [FromQuery] DateTime? endDate = null)
+        {
+            var report = await _accountingService.GetIncomeStatementAsync(startDate, endDate);
+            return Ok(report);
+        }
+
+        // 9. POST: api/Finance/JournalVouchers - ترحيل قيد يومية متزن
+        [HttpPost("JournalVouchers")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
+        public async Task<ActionResult<JournalEntry>> PostJournalVoucher([FromBody] CreateJournalVoucherDto dto)
+        {
+            if (!ModelState.IsValid)
+            {
+                return BadRequest(ModelState);
+            }
+
+            try
+            {
+                var voucher = MapVoucherDto(dto);
+                if (string.IsNullOrWhiteSpace(voucher.Description))
+                {
+                    return BadRequest(new { message = "بيان القيد المالي مطلوب إجبارياً." });
+                }
+
+                var posted = await _accountingService.PostJournalVoucherAsync(voucher, voucher.CreatedBy ?? "System Admin");
+                return CreatedAtAction(nameof(GetJournalEntry), new { id = posted.EntryID }, posted);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
+
+        // 10. GET: api/Finance/JournalVouchers/5 - تفاصيل القيد مع البنود والحسابات ومراكز التكلفة
+        [HttpGet("JournalVouchers/{id:int}")]
+        public async Task<ActionResult<JournalEntry>> GetJournalVoucher(int id)
+        {
+            if (id <= 0)
+            {
+                return BadRequest(new { message = "معرّف القيد غير صالح." });
+            }
+
+            var entry = await _context.JournalEntries
+                .AsNoTracking()
+                .Include(j => j.Lines)
+                    .ThenInclude(l => l.Account)
+                .Include(j => j.Lines)
+                    .ThenInclude(l => l.CostCenter)
+                .FirstOrDefaultAsync(j => j.EntryID == id);
+
+            if (entry == null)
+            {
+                return NotFound(new { message = $"القيد المالي #{id} غير موجود." });
+            }
+
+            return Ok(entry);
+        }
+
+        // 11. POST: api/Finance/JournalVouchers/5/Reverse - عكس قيد اليومية
+        [HttpPost("JournalVouchers/{id:int}/Reverse")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
+        public async Task<IActionResult> ReverseJournalVoucher(int id, [FromQuery] string? reason = null)
+        {
+            if (id <= 0)
+            {
+                return BadRequest(new { message = "معرّف القيد غير صالح." });
+            }
+
+            try
+            {
+                var revVoucher = await _accountingService.ReverseJournalVoucherAsync(id, reason, "System Accountant");
+                return Ok(new
+                {
+                    message = "تم عكس القيد بنجاح",
+                    reversedEntryId = id,
+                    reversalVoucherId = revVoucher.EntryID,
+                    reversalEntryNumber = revVoucher.EntryNumber
+                });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
+
+        // 12. POST: api/Finance/Receipts - سند قبض مالي متزن
+        [HttpPost("Receipts")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
+        public async Task<ActionResult<JournalEntry>> PostReceipt([FromBody] ReceiptPaymentRequestDto dto)
+        {
+            if (!ModelState.IsValid)
+            {
+                return BadRequest(ModelState);
+            }
+
+            try
+            {
+                var posted = await _accountingService.PostReceiptAsync(dto, dto.CreatedBy ?? "System Admin");
+                return CreatedAtAction(nameof(GetJournalEntry), new { id = posted.EntryID }, posted);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
+
+        // 13. POST: api/Finance/Payments - سند صرف مالي متزن
+        [HttpPost("Payments")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
+        public async Task<ActionResult<JournalEntry>> PostPayment([FromBody] ReceiptPaymentRequestDto dto)
+        {
+            if (!ModelState.IsValid)
+            {
+                return BadRequest(ModelState);
+            }
+
+            try
+            {
+                var posted = await _accountingService.PostPaymentAsync(dto, dto.CreatedBy ?? "System Admin");
+                return CreatedAtAction(nameof(GetJournalEntry), new { id = posted.EntryID }, posted);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
+
+        private static JournalEntry MapVoucherDto(CreateJournalVoucherDto dto)
+        {
+            var entryDate = dto.TransactionDate ?? dto.EntryDate ?? DateTime.Now;
+            var sourceDoc = dto.SourceDocument ?? dto.ReferenceType ?? "Manual";
+            var sourceDocId = dto.SourceDocumentID ?? dto.ReferenceId;
+
+            return new JournalEntry
+            {
+                EntryNumber = dto.EntryNumber,
+                TransactionDate = entryDate == default ? DateTime.Now : entryDate,
+                Description = dto.Description?.Trim() ?? string.Empty,
+                Type = string.IsNullOrWhiteSpace(dto.Type) ? "General" : dto.Type.Trim(),
+                Status = "Posted",
+                IsPosted = true,
+                ReferenceNumber = dto.ReferenceNumber,
+                SourceDocument = sourceDoc,
+                SourceDocumentID = sourceDocId,
+                CreatedBy = string.IsNullOrWhiteSpace(dto.CreatedBy) ? "System Admin" : dto.CreatedBy.Trim(),
+                Lines = (dto.Lines ?? new List<CreateJournalVoucherLineDto>()).Select(l => new JournalEntryLine
+                {
+                    AccountID = l.AccountID ?? l.AccountId ?? 0,
+                    Debit = l.Debit,
+                    Credit = l.Credit,
+                    Description = l.Description ?? l.Memo,
+                    CostCenterID = l.CostCenterID ?? l.CostCenterId
+                }).ToList()
+            };
+        }
+    }
+
+    public class CreateJournalVoucherDto
+    {
+        public string? EntryNumber { get; set; }
+        public DateTime? TransactionDate { get; set; }
+        public DateTime? EntryDate { get; set; }
+        public string Description { get; set; } = string.Empty;
+        public string? Type { get; set; }
+        public string? ReferenceNumber { get; set; }
+        public string? SourceDocument { get; set; }
+        public string? ReferenceType { get; set; }
+        public int? SourceDocumentID { get; set; }
+        public int? ReferenceId { get; set; }
+        public string? CreatedBy { get; set; }
+        public List<CreateJournalVoucherLineDto> Lines { get; set; } = new();
+    }
+
+    public class CreateJournalVoucherLineDto
+    {
+        public int? AccountID { get; set; }
+        public int? AccountId { get; set; }
+        public decimal Debit { get; set; }
+        public decimal Credit { get; set; }
+        public string? Description { get; set; }
+        public string? Memo { get; set; }
+        public int? CostCenterID { get; set; }
+        public int? CostCenterId { get; set; }
     }
 
     public class FinanceSummaryDto

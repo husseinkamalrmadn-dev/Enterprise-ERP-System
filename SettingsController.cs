@@ -26,14 +26,14 @@ namespace EnterpriseERP.API.Controllers
                 // Seed default settings if none exist
                 setting = new SystemSetting
                 {
-                    CompanyName = "مؤسسة الأفق الذكية للتجارة والخدمات اللوجستية",
+                    CompanyName = "New Trina Company | شركة نيو ترينا",
                     CompanyLogoUrl = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=150&auto=format&fit=crop&q=80",
                     TaxNumber = "310458923100003",
-                    CurrencySymbol = "ج.م",
-                    Phone = "+20 100 123 4567",
-                    Email = "info@alofoq-erp.com",
-                    Address = "القاهرة، جمهورية مصر العربية",
-                    CommercialRegister = "1049283"
+                    CurrencySymbol = "د.ك",
+                    Phone = "+965 2200 1234",
+                    Email = "info@newtrina.com",
+                    Address = "مدينة الكويت، دولة الكويت",
+                    CommercialRegister = "CR-1049283"
                 };
                 _context.SystemSettings.Add(setting);
                 await _context.SaveChangesAsync();
@@ -45,6 +45,7 @@ namespace EnterpriseERP.API.Controllers
         // 2. PUT: api/Settings
         [HttpPut]
         [HttpPost]
+        [RequireRole(ErpRoles.Admin)]
         public async Task<ActionResult<SystemSetting>> UpdateSettings([FromBody] SystemSetting update)
         {
             if (!ModelState.IsValid)

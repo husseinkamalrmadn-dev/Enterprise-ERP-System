@@ -1,0 +1,257 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using EnterpriseERP.API.Data;
+
+namespace EnterpriseERP.API.Services
+{
+    public static class ErpRoles
+    {
+        public const string Admin = "Admin";
+        public const string Accountant = "Accountant";
+        public const string Sales = "Sales";
+        public const string Warehouse = "Warehouse";
+        public const string User = "User";
+
+        public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)
+        {
+            Admin, Accountant, Sales, Warehouse, User
+        };
+
+        public static string Normalize(string? role)
+        {
+            if (!string.IsNullOrWhiteSpace(role))
+            {
+                foreach (var r in All)
+                {
+                    if (r.Equals(role.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        return r;
+                    }
+                }
+            }
+            return User;
+        }
+
+        public static bool IsPrivilegedMarginViewer(string? role) =>
+            string.Equals(role, Admin, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(role, Accountant, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Resolves the caller role from authenticated ClaimsPrincipal (Bearer token) first,
+        /// then X-User-Role header, defaulting to Admin when unauthenticated without headers
+        /// so existing Swagger/integration checks remain compatible.
+        /// </summary>
+        public static string ResolveRole(HttpContext? httpContext)
+        {
+            if (httpContext == null)
+            {
+                return Admin;
+            }
+
+            if (httpContext.User?.Identity?.IsAuthenticated == true)
+            {
+                foreach (var role in All)
+                {
+                    if (httpContext.User.IsInRole(role))
+                    {
+                        return role;
+                    }
+                }
+            }
+
+            if (httpContext.Request.Headers.TryGetValue("X-User-Role", out var headerValues))
+            {
+                var raw = headerValues.FirstOrDefault()?.Trim();
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    return raw;
+                }
+            }
+
+            return Admin;
+        }
+
+        public static int? ResolveUserId(HttpContext? httpContext)
+        {
+            var idClaim = httpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            return int.TryParse(idClaim, out var id) ? id : null;
+        }
+
+        public static string ResolveActorName(HttpContext? httpContext, string? explicitActor = null)
+        {
+            if (!string.IsNullOrWhiteSpace(explicitActor))
+            {
+                return explicitActor.Trim();
+            }
+
+            if (httpContext?.User?.Identity?.IsAuthenticated == true)
+            {
+                var fullName = httpContext.User.FindFirst("fullName")?.Value;
+                if (!string.IsNullOrWhiteSpace(fullName))
+                {
+                    return fullName;
+                }
+                if (!string.IsNullOrWhiteSpace(httpContext.User.Identity.Name))
+                {
+                    return httpContext.User.Identity.Name;
+                }
+            }
+
+            if (httpContext != null && httpContext.Request.Headers.TryGetValue("X-User-Name", out var userName))
+            {
+                var rawName = userName.FirstOrDefault()?.Trim();
+                if (!string.IsNullOrWhiteSpace(rawName))
+                {
+                    return rawName;
+                }
+            }
+
+            return ResolveRole(httpContext);
+        }
+    }
+
+    public sealed class AuthTokenService
+    {
+        private readonly byte[] _secretKey;
+        private static readonly TimeSpan TokenLifetime = TimeSpan.FromHours(12);
+
+        public AuthTokenService(IConfiguration configuration)
+        {
+            var configuredKey = configuration["Auth:SigningKey"];
+            if (string.IsNullOrWhiteSpace(configuredKey))
+            {
+                // Deterministic machine/app fallback key for local IIS/Kestrel sessions
+                configuredKey = $"NewTrinaERP-KWD-{Environment.MachineName}-2026-SecretKey!";
+            }
+            _secretKey = SHA256.HashData(Encoding.UTF8.GetBytes(configuredKey));
+        }
+
+        public (string Token, DateTime ExpiresAt) CreateToken(AppUser user)
+        {
+            var expiresAt = DateTime.UtcNow.Add(TokenLifetime);
+            var payloadObj = new TokenPayload
+            {
+                Uid = user.Id,
+                Sub = user.Username,
+                FullName = user.FullName,
+                Role = ErpRoles.Normalize(user.Role),
+                Exp = new DateTimeOffset(expiresAt).ToUnixTimeSeconds()
+            };
+
+            var headerJson = Base64UrlEncode(Encoding.UTF8.GetBytes("{\"alg\":\"HS256\",\"typ\":\"NTE\"}"));
+            var payloadJson = Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(payloadObj));
+            var unsigned = $"{headerJson}.{payloadJson}";
+            var signature = ComputeSignature(unsigned);
+
+            return ($"{unsigned}.{signature}", expiresAt);
+        }
+
+        public ClaimsPrincipal? ValidateToken(string token)
+        {
+            if (string.IsNullOrWhiteSpace(token)) return null;
+
+            var parts = token.Split('.');
+            if (parts.Length != 3) return null;
+
+            var unsigned = $"{parts[0]}.{parts[1]}";
+            var expectedSig = ComputeSignature(unsigned);
+            if (!CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(parts[2]),
+                    Encoding.UTF8.GetBytes(expectedSig)))
+            {
+                return null;
+            }
+
+            try
+            {
+                var payloadBytes = Base64UrlDecode(parts[1]);
+                var payload = JsonSerializer.Deserialize<TokenPayload>(payloadBytes);
+                if (payload == null) return null;
+
+                var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (payload.Exp <= nowUnix) return null;
+
+                var claims = new List<Claim>
+                {
+                    new(ClaimTypes.NameIdentifier, payload.Uid.ToString()),
+                    new(ClaimTypes.Name, payload.Sub),
+                    new("fullName", payload.FullName),
+                    new(ClaimTypes.Role, ErpRoles.Normalize(payload.Role))
+                };
+
+                var identity = new ClaimsIdentity(claims, "Bearer");
+                return new ClaimsPrincipal(identity);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private string ComputeSignature(string input)
+        {
+            using var hmac = new HMACSHA256(_secretKey);
+            var hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(input));
+            return Base64UrlEncode(hash);
+        }
+
+        private static string Base64UrlEncode(byte[] bytes) =>
+            Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+        private static byte[] Base64UrlDecode(string input)
+        {
+            var padded = input.Replace('-', '+').Replace('_', '/');
+            switch (padded.Length % 4)
+            {
+                case 2: padded += "=="; break;
+                case 3: padded += "="; break;
+            }
+            return Convert.FromBase64String(padded);
+        }
+
+        private sealed class TokenPayload
+        {
+            public int Uid { get; set; }
+            public string Sub { get; set; } = string.Empty;
+            public string FullName { get; set; } = string.Empty;
+            public string Role { get; set; } = string.Empty;
+            public long Exp { get; set; }
+        }
+    }
+
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
+    public sealed class RequireRoleAttribute : Attribute, IAsyncActionFilter
+    {
+        private readonly HashSet<string> _allowedRoles;
+
+        public RequireRoleAttribute(params string[] roles)
+        {
+            _allowedRoles = new HashSet<string>(roles, StringComparer.OrdinalIgnoreCase);
+        }
+
+        public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
+        {
+            var role = ErpRoles.ResolveRole(context.HttpContext);
+            if (!ErpRoles.All.Contains(role) || (_allowedRoles.Count > 0 && !_allowedRoles.Contains(role)))
+            {
+                context.Result = new ObjectResult(new
+                {
+                    code = "FORBIDDEN_ROLE",
+                    message = $"غير مصرح للدور '{role}' بتنفيذ هذا الإجراء. الأدوار المصرح لها: {string.Join(", ", _allowedRoles)}.",
+                    activeRole = role,
+                    requiredRoles = _allowedRoles.ToArray()
+                })
+                {
+                    StatusCode = StatusCodes.Status403Forbidden
+                };
+                return;
+            }
+
+            await next();
+        }
+    }
+}

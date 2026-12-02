@@ -1,11 +1,13 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using EnterpriseERP.API.Data;
+using EnterpriseERP.API.Services;
 
 namespace EnterpriseERP.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
     public class AuditLogsController : ControllerBase
     {
         private readonly AppDbContext _context;
@@ -88,6 +90,25 @@ namespace EnterpriseERP.API.Controllers
                 todayCount,
                 actionsBreakdown
             });
+        }
+
+        // 3. GET: api/AuditLogs/Entity/Invoice/5
+        [HttpGet("Entity/{entityName}/{entityId}")]
+        public async Task<ActionResult<IEnumerable<AuditLog>>> GetEntityAuditHistory(string entityName, string entityId)
+        {
+            if (string.IsNullOrWhiteSpace(entityName) || string.IsNullOrWhiteSpace(entityId))
+            {
+                return BadRequest(new { message = "اسم الكيان والمعرف مطلوبان." });
+            }
+
+            var e = entityName.Trim().ToLower();
+            var id = entityId.Trim();
+
+            return await _context.AuditLogs
+                .AsNoTracking()
+                .Where(l => l.EntityName.ToLower() == e && l.EntityID == id)
+                .OrderByDescending(l => l.Timestamp)
+                .ToListAsync();
         }
     }
 }

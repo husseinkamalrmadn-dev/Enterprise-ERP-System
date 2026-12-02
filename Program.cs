@@ -1,16 +1,23 @@
 using EnterpriseERP.API.Data;
+using EnterpriseERP.API.Services;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// 1. Dependency Injection: Register AppDbContext with MS SQL Server (MonsterASP.NET compatible)
+// 1. Dependency Injection: Register AppDbContext with MS SQL Server
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
     ?? throw new InvalidOperationException("Connection string 'DefaultConnection' was not found in config.");
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(connectionString));
+
+// 1.1 Register Enterprise Core Accounting, Auth & Business Services
+builder.Services.AddScoped<IAccountingService, AccountingService>();
+builder.Services.AddSingleton<AuthTokenService>();
+builder.Services.AddScoped<IPasswordHasher<AppUser>, PasswordHasher<AppUser>>();
 
 // 2. Add Controllers with JSON serialization resilience
 builder.Services.AddControllers()
@@ -20,34 +27,12 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles;
     });
 
-// 3. Configure Enterprise CORS Policies
+// 3. Configure Enterprise Permissive CORS Policy for Local, Vercel & Public DevTunnels
 const string EnterpriseCorsPolicy = "EnterpriseCorsPolicy";
 
 builder.Services.AddCors(options =>
 {
-    // Production policy explicitly allowing the live Vercel frontend domain, subdomains, and localhost
     options.AddPolicy(EnterpriseCorsPolicy, policy =>
-    {
-        policy.WithOrigins(
-                "https://enterprise-erp-system-wwwroot.vercel.app"
-            )
-            .SetIsOriginAllowed(origin =>
-            {
-                if (string.IsNullOrWhiteSpace(origin)) return false;
-                var uri = new Uri(origin);
-                return uri.Host.Equals("enterprise-erp-system-wwwroot.vercel.app", StringComparison.OrdinalIgnoreCase)
-                    || uri.Host.EndsWith(".vercel.app", StringComparison.OrdinalIgnoreCase)
-                    || uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
-                    || uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase);
-            })
-            .AllowAnyMethod()
-            .AllowAnyHeader()
-            .AllowCredentials()
-            .WithExposedHeaders("Content-Disposition", "X-Pagination", "Total-Count");
-    });
-
-    // Permissive fallback policy for developer tooling & Swagger
-    options.AddPolicy("AllowAll", policy =>
     {
         policy.AllowAnyOrigin()
               .AllowAnyMethod()
@@ -62,18 +47,21 @@ builder.Services.AddSwaggerGen();
 var app = builder.Build();
 
 // 5. Configure Middleware Pipeline
-// Forward headers for reverse proxy and IIS environments
 app.UseForwardedHeaders(new ForwardedHeadersOptions
 {
     ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
 });
 
+// Static Files support for wwwroot/index.html
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 app.UseRouting();
 
-// Enable Enterprise CORS (must be placed between UseRouting and UseAuthorization / MapControllers)
+// Enable Permissive CORS (placed between UseRouting and UseAuthorization / MapControllers)
 app.UseCors(EnterpriseCorsPolicy);
 
-// Enable Swagger in both Development and Production for live API verification at /swagger
+// Enable Swagger UI in both Development and Production at /swagger
 app.UseSwagger();
 app.UseSwaggerUI(c =>
 {
@@ -81,7 +69,7 @@ app.UseSwaggerUI(c =>
     c.RoutePrefix = "swagger";
 });
 
-// Liveness / Readiness Health Check Endpoint for MonsterASP.NET & Vercel
+// Liveness / Readiness Health Check Endpoint
 app.MapGet("/health", () => Results.Ok(new
 {
     status = "Healthy",
@@ -89,11 +77,27 @@ app.MapGet("/health", () => Results.Ok(new
     environment = app.Environment.EnvironmentName,
     framework = ".NET 9 / .NET 10 Web API",
     system = "Enterprise ERP Core Engine",
-    hosting = "MonsterASP.NET (https://enterprise-erp-api.runasp.net)",
-    database = "MS SQL Server 2025 (db74965.databaseasp.net)"
+    database = "MS SQL Server (SQLEXPRESS)"
 })).AllowAnonymous();
 
-app.MapGet("/", () => Results.Redirect("/swagger")).AllowAnonymous();
+app.MapGet("/api-docs", () => Results.Redirect("/swagger")).AllowAnonymous();
+
+// Bearer Token Session Middleware (validates HMAC-SHA256 session tokens from /api/auth/login)
+app.Use(async (context, next) =>
+{
+    var authHeader = context.Request.Headers.Authorization.FirstOrDefault();
+    if (!string.IsNullOrWhiteSpace(authHeader) && authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+    {
+        var token = authHeader["Bearer ".Length..].Trim();
+        var tokenService = context.RequestServices.GetRequiredService<AuthTokenService>();
+        var principal = tokenService.ValidateToken(token);
+        if (principal != null)
+        {
+            context.User = principal;
+        }
+    }
+    await next();
+});
 
 app.UseAuthorization();
 
@@ -106,13 +110,15 @@ using (var scope = app.Services.CreateScope())
     try
     {
         var context = services.GetRequiredService<AppDbContext>();
+        // Ensure pending migrations are applied
+        context.Database.Migrate();
         // Seed foundational enterprise data if tables exist and are empty
         DbSeeder.SeedAsync(context).GetAwaiter().GetResult();
     }
     catch (Exception ex)
     {
         var logger = services.GetRequiredService<ILogger<Program>>();
-        logger.LogWarning(ex, "Note: Seeding deferred or database initialized via migration.sql script.");
+        logger.LogWarning(ex, "Note: Seeding deferred or database error encountered during startup.");
     }
 }
 

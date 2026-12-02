@@ -53,6 +53,7 @@ namespace EnterpriseERP.API.Controllers
 
         // 3. POST: api/Products
         [HttpPost]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Warehouse)]
         public async Task<ActionResult<Product>> PostProduct(Product product)
         {
             if (!ModelState.IsValid)
@@ -71,10 +72,16 @@ namespace EnterpriseERP.API.Controllers
                 return BadRequest(new { message = "حد إعادة الطلب لا يمكن أن يكون سالباً." });
             }
 
-            if (product.UnitPrice < 0 || product.CostPrice < 0)
+            if (product.UnitPrice < 0 || product.CostPrice < 0 ||
+                product.MinAllowedPrice < 0 ||
+                (product.RetailPrice.HasValue && product.RetailPrice.Value < 0) ||
+                (product.WholesalePrice.HasValue && product.WholesalePrice.Value < 0) ||
+                (product.SpecialPrice.HasValue && product.SpecialPrice.Value < 0))
             {
                 return BadRequest(new { message = "أسعار المنتجات لا يمكن أن تكون سالبة." });
             }
+
+            NormalizeProductPricing(product);
 
             if (string.IsNullOrWhiteSpace(product.SKU))
             {
@@ -97,6 +104,7 @@ namespace EnterpriseERP.API.Controllers
 
         // 4. PUT: api/Products/5 - Explicit scalar tracking update with validation
         [HttpPut("{id:int}")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Warehouse)]
         public async Task<IActionResult> PutProduct(int id, Product product)
         {
             if (id <= 0)
@@ -115,10 +123,16 @@ namespace EnterpriseERP.API.Controllers
                 return BadRequest(new { message = "حد إعادة الطلب لا يمكن أن يكون سالباً." });
             }
 
-            if (product.UnitPrice < 0 || product.CostPrice < 0)
+            if (product.UnitPrice < 0 || product.CostPrice < 0 ||
+                product.MinAllowedPrice < 0 ||
+                (product.RetailPrice.HasValue && product.RetailPrice.Value < 0) ||
+                (product.WholesalePrice.HasValue && product.WholesalePrice.Value < 0) ||
+                (product.SpecialPrice.HasValue && product.SpecialPrice.Value < 0))
             {
                 return BadRequest(new { message = "أسعار المنتجات لا يمكن أن تكون سالبة." });
             }
+
+            NormalizeProductPricing(product);
 
             var existing = await _context.Products.FindAsync(id);
             if (existing == null)
@@ -161,6 +175,7 @@ namespace EnterpriseERP.API.Controllers
 
         // 6. POST: api/Products/5/adjust-stock - Direct stock quantity adjustment
         [HttpPost("{id:int}/adjust-stock")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Warehouse)]
         public async Task<IActionResult> AdjustStock(int id, [FromBody] StockAdjustmentRequest request)
         {
             if (id <= 0)
@@ -202,6 +217,7 @@ namespace EnterpriseERP.API.Controllers
 
         // 7. DELETE: api/Products/5 - Safe deletion with inventory and order check
         [HttpDelete("{id:int}")]
+        [RequireRole(ErpRoles.Admin)]
         public async Task<IActionResult> DeleteProduct(int id)
         {
             if (id <= 0)
@@ -256,6 +272,26 @@ namespace EnterpriseERP.API.Controllers
             );
 
             return NoContent();
+        }
+
+        private static void NormalizeProductPricing(Product product)
+        {
+            if ((!product.RetailPrice.HasValue || product.RetailPrice.Value <= 0m) && product.UnitPrice > 0m)
+            {
+                product.RetailPrice = product.UnitPrice;
+            }
+            if (product.UnitPrice <= 0m && product.RetailPrice.HasValue && product.RetailPrice.Value > 0m)
+            {
+                product.UnitPrice = product.RetailPrice.Value;
+            }
+            if (!product.WholesalePrice.HasValue && product.RetailPrice.HasValue && product.RetailPrice.Value > 0m)
+            {
+                product.WholesalePrice = Math.Round(product.RetailPrice.Value * 0.90m, 3, MidpointRounding.AwayFromZero);
+            }
+            if (!product.SpecialPrice.HasValue && product.RetailPrice.HasValue && product.RetailPrice.Value > 0m)
+            {
+                product.SpecialPrice = Math.Round(product.RetailPrice.Value * 0.85m, 3, MidpointRounding.AwayFromZero);
+            }
         }
     }
 
