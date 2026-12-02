@@ -58,7 +58,23 @@ async function apiFetch(url, options = {}) {
     return fetch(url, options);
 }
 
-// Global State
+// ============================================================================
+// RESET API FUNCTIONALITY
+// ============================================================================
+function resetApiConfig() {
+    localStorage.removeItem('ENTERPRISE_API_URL');
+    showToast("تم إعادة ضبط إعدادات API وتسجيل الخروج", "error");
+    
+    // Clear user role session
+    localStorage.removeItem('ERP_USER_ROLE');
+    
+    // Force re-login by redirecting to login page
+    window.location.href = 'index.html?reset-api=true';
+}
+
+// ============================================================================
+// GLOBAL STATE
+// ============================================================================
 let globalProducts = [];
 let globalCustomers = [];
 let globalWarehouses = [];
