@@ -201,7 +201,7 @@
     <!-- ========================================================================= -->
     <!-- APP SHELL (Gated until authenticated) -->
     <!-- ========================================================================= -->
-    <div id="erpAppShell" class=" flex-1 flex flex-col">
+    <div id="erpAppShell" class="hidden flex-1 flex flex-col">
 
     <!-- ========================================================================= -->
     <!-- TOP NAVIGATION BAR (Modern Non-Sidebar Launchpad Header) -->
@@ -1426,7 +1426,7 @@
                 </div>
 
                 <div class="flex justify-end gap-3 pt-4 border-t border-slate-200">
-                    <button type="button" onclick="closeModal('commercialInvoiceModal')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-5 py-2.5 rounded-xl text-xs font-bold transition">إلغاء</button>
+                    <button type="button" onclick="closeModal('commercialInvoiceModal')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-5 py-2.5 rounded-xl text-xs font-bold">إلغاء</button>
                     <button type="submit" id="btnSubmitCommercialInvoice" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2.5 rounded-xl text-xs font-bold transition shadow-sm">ترحيل وإصدار المستند</button>
                 </div>
             </form>
@@ -1590,7 +1590,7 @@
                 </div>
             </div>
             <div class="mt-6 flex justify-end">
-                <button type="button" onclick="closeModal('customerCreditModal')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-5 py-2 rounded-xl text-xs font-bold">إغلاق</button>
+                <button type="button" onclick="closeModal('customerCreditModal')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-5 py-2 rounded-xl text-xs font-bold">إلغاء</button>
             </div>
         </div>
     </div>
@@ -1909,5 +1909,47 @@
 
     <!-- Application Script Logic -->
     <script src="app.js"></script>
+    <script>
+        // Session Persistence Logic
+        document.addEventListener('DOMContentLoaded', () => {
+            const savedRole = localStorage.getItem('ERP_USER_ROLE');
+            if (savedRole) {
+                // User is logged in
+                document.getElementById('loginScreenOverlay').classList.add('hidden');
+                document.getElementById('erpAppShell').classList.remove('hidden');
+                // Assuming setAppRole is defined in app.js and handles UI updates
+                if (typeof setAppRole === 'function') setAppRole(savedRole);
+            }
+        });
+
+        // Override or wrap existing functions to handle UI transitions
+        const originalHandleLoginSubmit = window.handleLoginSubmit;
+        window.handleLoginSubmit = async function(event) {
+            // Assuming original function handles the API call
+            await originalHandleLoginSubmit(event);
+            
+            // If login successful (check if role is now set)
+            if (localStorage.getItem('ERP_USER_ROLE')) {
+                document.getElementById('loginScreenOverlay').classList.add('hidden');
+                document.getElementById('erpAppShell').classList.remove('hidden');
+            }
+        };
+
+        const originalSetAppRole = window.setAppRole;
+        window.setAppRole = function(role) {
+            originalSetAppRole(role);
+            localStorage.setItem('ERP_USER_ROLE', role);
+            document.getElementById('loginScreenOverlay').classList.add('hidden');
+            document.getElementById('erpAppShell').classList.remove('hidden');
+        };
+
+        const originalLogoutUser = window.logoutUser;
+        window.logoutUser = function() {
+            originalLogoutUser();
+            localStorage.removeItem('ERP_USER_ROLE');
+            document.getElementById('loginScreenOverlay').classList.remove('hidden');
+            document.getElementById('erpAppShell').classList.add('hidden');
+        };
+    </script>
 </body>
 </html>
