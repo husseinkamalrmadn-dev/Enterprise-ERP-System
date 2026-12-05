@@ -68,7 +68,8 @@ namespace EnterpriseERP.API.Services
             string? requestedTier,
             decimal requestedCustomPrice,
             string activeRole,
-            bool allowMinPriceOverride = false)
+            bool allowMinPriceOverride = false,
+            decimal? matrixPrice = null)
         {
             var tier = NormalizePriceTier(requestedTier);
             var isAdmin = string.Equals(activeRole, ErpRoles.Admin, StringComparison.OrdinalIgnoreCase);
@@ -94,7 +95,10 @@ namespace EnterpriseERP.API.Services
                 };
             }
 
-            decimal resolvedPrice = tier switch
+            decimal resolvedPrice = matrixPrice.HasValue &&
+                                    (tier != "Custom" || requestedCustomPrice <= 0m)
+                ? matrixPrice.Value
+                : tier switch
             {
                 "Wholesale" => product.WholesalePrice ?? product.RetailPrice ?? product.UnitPrice,
                 "Special" => product.SpecialPrice ?? product.RetailPrice ?? product.UnitPrice,

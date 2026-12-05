@@ -10,26 +10,47 @@ namespace EnterpriseERP.API.Controllers
     public class DashboardController : ControllerBase
     {
         private readonly AppDbContext _context;
+        private readonly BranchAccessService _branchAccess;
 
-        public DashboardController(AppDbContext context)
+        public DashboardController(AppDbContext context, BranchAccessService branchAccess)
         {
             _context = context;
+            _branchAccess = branchAccess;
         }
 
         // GET: api/dashboard/kpis
         [HttpGet("kpis")]
         public async Task<IActionResult> GetExecutiveKpis(
             [FromQuery] DateTime? startDate = null,
-            [FromQuery] DateTime? endDate = null)
+            [FromQuery] DateTime? endDate = null,
+            [FromQuery] int? branchId = null)
         {
             var role = ErpRoles.ResolveRole(HttpContext);
             var canViewMargins = ErpRoles.IsPrivilegedMarginViewer(role);
+            var effectiveBranchId = ErpBranch.ResolveBranchId(HttpContext, branchId);
+            if (effectiveBranchId.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, effectiveBranchId.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بالوصول إلى بيانات هذا الفرع." });
+            }
+            var accessibleBranchIds = role == ErpRoles.Admin
+                ? null
+                : await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
 
             var invoicesQuery = _context.Invoices
                 .AsNoTracking()
                 .Include(i => i.Items)
                 .Include(i => i.Salesman)
                 .Where(i => (i.DocumentType == "Invoice" || i.DocumentType == "CreditNote") && i.Status != "Draft");
+
+            if (effectiveBranchId.HasValue)
+            {
+                invoicesQuery = invoicesQuery.Where(i => i.BranchID == effectiveBranchId.Value);
+            }
+            else if (accessibleBranchIds != null)
+            {
+                invoicesQuery = invoicesQuery.Where(i => i.BranchID.HasValue && accessibleBranchIds.Contains(i.BranchID.Value));
+            }
 
             if (startDate.HasValue)
             {
@@ -173,6 +194,7 @@ namespace EnterpriseERP.API.Controllers
             {
                 company = "New Trina Company",
                 baseCurrency = "KWD",
+                branchId = effectiveBranchId,
                 canViewMargins,
                 totalRevenueBase,
                 netSalesExclVatBase,

@@ -1,4 +1,5 @@
 using EnterpriseERP.API.Data;
+using EnterpriseERP.API.Services;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,7 +10,11 @@ namespace EnterpriseERP.API.Data
         public static async Task SeedAsync(AppDbContext context)
         {
             // 0. System Users & Roles (Idempotent for New Trina Company)
-            await SeedAppUsersAsync(context);
+            var newSeedUserIds = await SeedAppUsersAsync(context);
+
+            // 0.1 Branches (Idempotent by Code)
+            await SeedBranchesAsync(context);
+            await SeedNewSeedUserBranchAccessAsync(context, newSeedUserIds);
 
             // 1. System Settings
             var existingSetting = await context.SystemSettings.FirstOrDefaultAsync();
@@ -342,40 +347,133 @@ namespace EnterpriseERP.API.Data
             await SeedNewTrinaPricingAndCurrencyDefaultsAsync(context);
         }
 
-        private static async Task SeedAppUsersAsync(AppDbContext context)
+        private static async Task<HashSet<int>> SeedAppUsersAsync(AppDbContext context)
         {
             var hasher = new PasswordHasher<AppUser>();
-            var existingUsernames = (await context.AppUsers
-                .Select(u => u.Username)
-                .ToListAsync())
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var existingUsers = await context.AppUsers.ToListAsync();
+            var byUsername = existingUsers.ToDictionary(u => u.Username, StringComparer.OrdinalIgnoreCase);
+            var newlyCreatedUsers = new List<AppUser>();
 
             var seedUsers = new[]
             {
-                (Username: "admin", Password: "Admin@123", FullName: "مدير النظام - New Trina Company", Role: "Admin"),
-                (Username: "user", Password: "User@123", FullName: "مستخدم قياسي - New Trina Company", Role: "User")
+                (Username: "admin", Email: "admin@newtrina.com", Password: "Admin@123", FullName: "مدير النظام - New Trina Company", Role: "Admin"),
+                (Username: "accountant", Email: "accountant@newtrina.com", Password: "Accountant@123", FullName: "كريم سامي - المحاسب المالي", Role: "Accountant"),
+                (Username: "sales", Email: "sales@newtrina.com", Password: "Sales@123", FullName: "محمود عادل - مسؤول المبيعات", Role: "Sales"),
+                (Username: "warehouse", Email: "warehouse@newtrina.com", Password: "Warehouse@123", FullName: "عمر هاني - أمين المستودع", Role: "Warehouse"),
+                (Username: "user", Email: "user@newtrina.com", Password: "User@123", FullName: "مستخدم قياسي - New Trina Company", Role: "User")
             };
 
             foreach (var item in seedUsers)
             {
-                if (!existingUsernames.Contains(item.Username))
+                if (byUsername.TryGetValue(item.Username, out var existing))
                 {
-                    var appUser = new AppUser
+                    // Never reset an existing password; only backfill the new email/role metadata.
+                    if (string.IsNullOrWhiteSpace(existing.Email))
                     {
-                        Username = item.Username,
-                        FullName = item.FullName,
-                        Role = item.Role,
-                        IsActive = true,
-                        CreatedAt = DateTime.Now
-                    };
-                    appUser.PasswordHash = hasher.HashPassword(appUser, item.Password);
-                    context.AppUsers.Add(appUser);
+                        existing.Email = item.Email;
+                    }
+                    if (string.IsNullOrWhiteSpace(existing.FullName))
+                    {
+                        existing.FullName = item.FullName;
+                    }
+                    existing.Role = item.Role;
+                    continue;
+                }
+
+                var appUser = new AppUser
+                {
+                    Username = item.Username,
+                    Email = item.Email,
+                    FullName = item.FullName,
+                    Role = ErpRoles.Normalize(item.Role),
+                    IsActive = true,
+                    CreatedAt = DateTime.Now
+                };
+                appUser.PasswordHash = hasher.HashPassword(appUser, item.Password);
+                context.AppUsers.Add(appUser);
+                byUsername[item.Username] = appUser;
+                newlyCreatedUsers.Add(appUser);
+            }
+
+            if (context.ChangeTracker.HasChanges())
+            {
+                await context.SaveChangesAsync();
+            }
+
+            return newlyCreatedUsers.Select(user => user.Id).ToHashSet();
+        }
+
+        private static async Task SeedNewSeedUserBranchAccessAsync(AppDbContext context, HashSet<int> newSeedUserIds)
+        {
+            if (newSeedUserIds.Count == 0)
+            {
+                return;
+            }
+
+            var mainBranchId = await context.Branches
+                .Where(branch => branch.Code == "BR-001" && branch.IsActive)
+                .Select(branch => (int?)branch.BranchID)
+                .FirstOrDefaultAsync();
+            if (!mainBranchId.HasValue)
+            {
+                return;
+            }
+
+            var nonAdminUserIds = await context.AppUsers
+                .Where(user => newSeedUserIds.Contains(user.Id) && user.Role != ErpRoles.Admin)
+                .Select(user => user.Id)
+                .ToListAsync();
+
+            context.AppUserBranches.AddRange(nonAdminUserIds.Select(userId => new AppUserBranch
+            {
+                AppUserId = userId,
+                BranchID = mainBranchId.Value
+            }));
+            await context.SaveChangesAsync();
+        }
+
+        private static async Task SeedBranchesAsync(AppDbContext context)
+        {
+            var existingCodes = (await context.Branches
+                .Select(b => b.Code)
+                .ToListAsync())
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var defaults = new[]
+            {
+                new Branch { Code = "BR-001", NameAr = "الفرع الرئيسي - مدينة الكويت", NameEn = "Head Office - Kuwait City", Address = "مدينة الكويت، دولة الكويت", Phone = "+965 2200 1234", IsActive = true },
+                new Branch { Code = "BR-002", NameAr = "فرع الأحمدي", NameEn = "Al Ahmadi Branch", Address = "الأحمدي، دولة الكويت", Phone = "+965 2200 5678", IsActive = true },
+                new Branch { Code = "BR-003", NameAr = "فرع حولي", NameEn = "Hawalli Branch", Address = "حولي، دولة الكويت", Phone = "+965 2200 9012", IsActive = true }
+            };
+
+            foreach (var branch in defaults)
+            {
+                if (!existingCodes.Contains(branch.Code))
+                {
+                    context.Branches.Add(branch);
                 }
             }
 
             if (context.ChangeTracker.HasChanges())
             {
                 await context.SaveChangesAsync();
+            }
+
+            // Backfill legacy invoices that were created with a null/hardcoded branch.
+            var mainBranch = await context.Branches.OrderBy(b => b.BranchID).FirstOrDefaultAsync();
+            if (mainBranch != null)
+            {
+                var unassignedInvoices = await context.Invoices
+                    .Where(i => i.BranchID == null || !context.Branches.Any(b => b.BranchID == i.BranchID))
+                    .ToListAsync();
+                if (unassignedInvoices.Count > 0)
+                {
+                    foreach (var invoice in unassignedInvoices)
+                    {
+                        invoice.BranchID = mainBranch.BranchID;
+                    }
+                    await context.SaveChangesAsync();
+                }
             }
         }
 
@@ -525,6 +623,7 @@ namespace EnterpriseERP.API.Data
             var wh = await context.Warehouses.OrderBy(w => w.WarehouseID).FirstOrDefaultAsync();
             var cc = await context.CostCenters.OrderBy(c => c.CostCenterID).FirstOrDefaultAsync();
             var prods = await context.Products.OrderBy(p => p.ProductID).ToListAsync();
+            var mainBranch = await context.Branches.OrderBy(b => b.BranchID).FirstOrDefaultAsync();
 
             if (!custs.Any() || wh == null || prods.Count < 4)
             {
@@ -545,7 +644,7 @@ namespace EnterpriseERP.API.Data
                     DocumentType = "Quotation",
                     CustomerID = custs[0].CustomerID,
                     CustomerTaxNumber = custs[0].TaxNumber,
-                    BranchID = 1,
+                    BranchID = mainBranch?.BranchID,
                     WarehouseID = wh.WarehouseID,
                     CostCenterID = cc?.CostCenterID,
                     IssueDate = DateTime.Now.AddDays(-12),
@@ -595,7 +694,7 @@ namespace EnterpriseERP.API.Data
                     ReferenceNumber = "QT-202611-001",
                     CustomerID = custs.Count > 2 ? custs[2].CustomerID : custs[0].CustomerID,
                     CustomerTaxNumber = custs.Count > 2 ? custs[2].TaxNumber : custs[0].TaxNumber,
-                    BranchID = 1,
+                    BranchID = mainBranch?.BranchID,
                     WarehouseID = wh.WarehouseID,
                     CostCenterID = cc?.CostCenterID,
                     IssueDate = DateTime.Now.AddDays(-11),
@@ -644,7 +743,7 @@ namespace EnterpriseERP.API.Data
                     DocumentType = "Invoice",
                     CustomerID = custs[1].CustomerID,
                     CustomerTaxNumber = custs[1].TaxNumber,
-                    BranchID = 1,
+                    BranchID = mainBranch?.BranchID,
                     WarehouseID = wh.WarehouseID,
                     CostCenterID = cc?.CostCenterID,
                     IssueDate = DateTime.Now.AddDays(-10),
@@ -694,7 +793,7 @@ namespace EnterpriseERP.API.Data
                     DocumentType = "Invoice",
                     CustomerID = custs[0].CustomerID,
                     CustomerTaxNumber = custs[0].TaxNumber,
-                    BranchID = 1,
+                    BranchID = mainBranch?.BranchID,
                     WarehouseID = wh.WarehouseID,
                     CostCenterID = cc?.CostCenterID,
                     IssueDate = DateTime.Now.AddDays(-5),
@@ -745,7 +844,7 @@ namespace EnterpriseERP.API.Data
                     RelatedInvoiceID = inv2.InvoiceID,
                     CustomerID = custs[0].CustomerID,
                     CustomerTaxNumber = custs[0].TaxNumber,
-                    BranchID = 1,
+                    BranchID = mainBranch?.BranchID,
                     WarehouseID = wh.WarehouseID,
                     CostCenterID = cc?.CostCenterID,
                     IssueDate = DateTime.Now.AddDays(-2),
@@ -946,6 +1045,7 @@ namespace EnterpriseERP.API.Data
             var rentAcc = await context.Accounts.FirstOrDefaultAsync(a => a.AccountCode == "602000");
             var utilAcc = await context.Accounts.FirstOrDefaultAsync(a => a.AccountCode == "603000");
             var cc = await context.CostCenters.FirstOrDefaultAsync();
+            var mainBranch = await context.Branches.OrderBy(b => b.BranchID).FirstOrDefaultAsync();
 
             if (cashAcc == null || salesAcc == null || rentAcc == null || cogsAcc == null || invAcc == null)
             {
@@ -1071,6 +1171,23 @@ namespace EnterpriseERP.API.Data
             if (context.ChangeTracker.HasChanges())
             {
                 await context.SaveChangesAsync();
+            }
+
+            // Backfill branch attribution for legacy journal entries so branch-filtered
+            // statements do not silently omit historical postings.
+            if (mainBranch != null)
+            {
+                var unassignedEntries = await context.JournalEntries
+                    .Where(j => j.BranchID == null)
+                    .ToListAsync();
+                if (unassignedEntries.Count > 0)
+                {
+                    foreach (var entry in unassignedEntries)
+                    {
+                        entry.BranchID = mainBranch.BranchID;
+                    }
+                    await context.SaveChangesAsync();
+                }
             }
         }
     }

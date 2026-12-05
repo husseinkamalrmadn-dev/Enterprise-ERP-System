@@ -14,6 +14,9 @@ namespace EnterpriseERP.API.Data
         [MaxLength(100)]
         public string Username { get; set; } = string.Empty;
 
+        [MaxLength(200)]
+        public string? Email { get; set; }
+
         [Required]
         [MaxLength(500)]
         [JsonIgnore]
@@ -30,6 +33,44 @@ namespace EnterpriseERP.API.Data
         public bool IsActive { get; set; } = true;
 
         public DateTime CreatedAt { get; set; } = DateTime.Now;
+
+        public ICollection<AppUserBranch> BranchAccess { get; set; } = new List<AppUserBranch>();
+    }
+
+    public class Branch
+    {
+        [Key]
+        public int BranchID { get; set; }
+
+        [Required]
+        [MaxLength(30)]
+        public string Code { get; set; } = string.Empty;
+
+        [Required]
+        [MaxLength(200)]
+        public string NameAr { get; set; } = string.Empty;
+
+        [MaxLength(200)]
+        public string NameEn { get; set; } = string.Empty;
+
+        [MaxLength(300)]
+        public string? Address { get; set; }
+
+        [MaxLength(50)]
+        public string? Phone { get; set; }
+
+        public bool IsActive { get; set; } = true;
+
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+    }
+
+    public class AppUserBranch
+    {
+        public int AppUserId { get; set; }
+        public AppUser AppUser { get; set; } = null!;
+
+        public int BranchID { get; set; }
+        public Branch Branch { get; set; } = null!;
     }
 
     public class Customer
@@ -89,6 +130,8 @@ namespace EnterpriseERP.API.Data
         public int WarehouseID { get; set; }
         public string WarehouseName { get; set; } = string.Empty;
         public string? Location { get; set; }
+        public int? BranchID { get; set; }
+        public Branch? Branch { get; set; }
     }
 
     public class ProductStock
@@ -101,12 +144,70 @@ namespace EnterpriseERP.API.Data
         public decimal QuantityReserved { get; set; }
     }
 
+    public class ProductPrice
+    {
+        [Key]
+        public int ProductPriceID { get; set; }
+        public int ProductID { get; set; }
+        public int? CustomerID { get; set; }
+        public int? BranchID { get; set; }
+
+        [Required]
+        [MaxLength(30)]
+        public string PriceTier { get; set; } = "Retail";
+
+        [Required]
+        [MaxLength(10)]
+        public string CurrencyCode { get; set; } = "KWD";
+
+        public decimal UnitPrice { get; set; }
+        public bool IsActive { get; set; } = true;
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+
+        [MaxLength(100)]
+        public string CreatedBy { get; set; } = "System";
+
+        public DateTime? UpdatedAt { get; set; }
+
+        [MaxLength(100)]
+        public string? UpdatedBy { get; set; }
+    }
+
+    public class StockMovement
+    {
+        [Key]
+        public int StockMovementID { get; set; }
+        public int ProductID { get; set; }
+
+        [Required]
+        [MaxLength(20)]
+        public string MovementType { get; set; } = string.Empty;
+
+        public int? SourceWarehouseID { get; set; }
+        public int? DestinationWarehouseID { get; set; }
+        public decimal Quantity { get; set; }
+
+        [MaxLength(100)]
+        public string? Reference { get; set; }
+
+        [MaxLength(500)]
+        public string? Reason { get; set; }
+
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+
+        [Required]
+        [MaxLength(100)]
+        public string CreatedBy { get; set; } = "System";
+    }
+
     public class SalesOrder
     {
         [Key]
         public int OrderID { get; set; }
         public string OrderNumber { get; set; } = string.Empty;
         public int CustomerID { get; set; }
+        public int? BranchID { get; set; }
+        public Branch? Branch { get; set; }
         public DateTime OrderDate { get; set; } = DateTime.Now;
         public string Status { get; set; } = "Confirmed";
         public decimal TotalAmount { get; set; }
@@ -164,6 +265,8 @@ namespace EnterpriseERP.API.Data
         public int PurchaseOrderID { get; set; }
         public string OrderNumber { get; set; } = string.Empty;
         public int SupplierID { get; set; }
+        public int? BranchID { get; set; }
+        public int? WarehouseID { get; set; }
         public DateTime OrderDate { get; set; } = DateTime.Now;
         public decimal TotalAmount { get; set; }
         public string Status { get; set; } = "Confirmed"; // Confirmed, Pending, Received, Cancelled
@@ -274,6 +377,9 @@ namespace EnterpriseERP.API.Data
         [MaxLength(100)]
         public string? CreatedBy { get; set; } = "System Admin";
 
+        public int? BranchID { get; set; }
+        public Branch? Branch { get; set; }
+
         public ICollection<JournalEntryLine> Lines { get; set; } = new List<JournalEntryLine>();
 
         [NotMapped, JsonIgnore]
@@ -339,6 +445,7 @@ namespace EnterpriseERP.API.Data
         public string? CustomerTaxNumber { get; set; }
 
         public int? BranchID { get; set; }
+        public Branch? Branch { get; set; }
         public int WarehouseID { get; set; }
         public Warehouse? Warehouse { get; set; }
         public int? CostCenterID { get; set; }
@@ -515,10 +622,14 @@ namespace EnterpriseERP.API.Data
         public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 
         public DbSet<AppUser> AppUsers => Set<AppUser>();
+        public DbSet<Branch> Branches => Set<Branch>();
+        public DbSet<AppUserBranch> AppUserBranches => Set<AppUserBranch>();
         public DbSet<Customer> Customers => Set<Customer>();
         public DbSet<Product> Products => Set<Product>();
         public DbSet<Warehouse> Warehouses => Set<Warehouse>();
         public DbSet<ProductStock> ProductStock => Set<ProductStock>();
+        public DbSet<ProductPrice> ProductPrices => Set<ProductPrice>();
+        public DbSet<StockMovement> StockMovements => Set<StockMovement>();
         public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
         public DbSet<SalesOrderItem> SalesOrderItems => Set<SalesOrderItem>();
 
@@ -557,6 +668,96 @@ namespace EnterpriseERP.API.Data
             modelBuilder.Entity<AppUser>()
                 .HasIndex(u => u.Role);
 
+            modelBuilder.Entity<AppUser>()
+                .HasIndex(u => u.Email)
+                .IsUnique()
+                .HasFilter("[Email] IS NOT NULL");
+
+            // Branches
+            modelBuilder.Entity<Branch>()
+                .HasIndex(b => b.Code)
+                .IsUnique();
+
+            modelBuilder.Entity<AppUserBranch>()
+                .HasKey(userBranch => new { userBranch.AppUserId, userBranch.BranchID });
+
+            modelBuilder.Entity<AppUserBranch>()
+                .HasOne(userBranch => userBranch.AppUser)
+                .WithMany(user => user.BranchAccess)
+                .HasForeignKey(userBranch => userBranch.AppUserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<AppUserBranch>()
+                .HasOne(userBranch => userBranch.Branch)
+                .WithMany()
+                .HasForeignKey(userBranch => userBranch.BranchID)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<Warehouse>()
+                .HasOne(warehouse => warehouse.Branch)
+                .WithMany()
+                .HasForeignKey(warehouse => warehouse.BranchID)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            modelBuilder.Entity<ProductStock>()
+                .HasIndex(stock => new { stock.ProductID, stock.WarehouseID })
+                .IsUnique();
+
+            modelBuilder.Entity<ProductPrice>().Property(price => price.UnitPrice).HasPrecision(18, 3);
+            modelBuilder.Entity<StockMovement>().Property(movement => movement.Quantity).HasPrecision(18, 2);
+            modelBuilder.Entity<ProductPrice>()
+                .HasIndex(price => new { price.ProductID, price.PriceTier })
+                .IsUnique()
+                .HasFilter("[CustomerID] IS NULL AND [BranchID] IS NULL");
+            modelBuilder.Entity<ProductPrice>()
+                .HasIndex(price => new { price.ProductID, price.CustomerID, price.PriceTier })
+                .IsUnique()
+                .HasFilter("[CustomerID] IS NOT NULL AND [BranchID] IS NULL");
+            modelBuilder.Entity<ProductPrice>()
+                .HasIndex(price => new { price.ProductID, price.BranchID, price.PriceTier })
+                .IsUnique()
+                .HasFilter("[CustomerID] IS NULL AND [BranchID] IS NOT NULL");
+            modelBuilder.Entity<ProductPrice>()
+                .HasIndex(price => new { price.ProductID, price.CustomerID, price.BranchID, price.PriceTier })
+                .IsUnique()
+                .HasFilter("[CustomerID] IS NOT NULL AND [BranchID] IS NOT NULL");
+
+            modelBuilder.Entity<ProductPrice>()
+                .HasOne<Product>()
+                .WithMany()
+                .HasForeignKey(price => price.ProductID)
+                .OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<ProductPrice>()
+                .HasOne<Customer>()
+                .WithMany()
+                .HasForeignKey(price => price.CustomerID)
+                .OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ProductPrice>()
+                .HasOne<Branch>()
+                .WithMany()
+                .HasForeignKey(price => price.BranchID)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<StockMovement>()
+                .HasIndex(movement => movement.CreatedAt);
+            modelBuilder.Entity<StockMovement>()
+                .HasIndex(movement => movement.ProductID);
+            modelBuilder.Entity<StockMovement>()
+                .HasOne<Product>()
+                .WithMany()
+                .HasForeignKey(movement => movement.ProductID)
+                .OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<StockMovement>()
+                .HasOne<Warehouse>()
+                .WithMany()
+                .HasForeignKey(movement => movement.SourceWarehouseID)
+                .OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<StockMovement>()
+                .HasOne<Warehouse>()
+                .WithMany()
+                .HasForeignKey(movement => movement.DestinationWarehouseID)
+                .OnDelete(DeleteBehavior.Restrict);
+
             // Configure Decimal precision for SQL Server
             modelBuilder.Entity<Customer>().Property(c => c.CreditLimit).HasPrecision(18, 2);
 
@@ -580,6 +781,27 @@ namespace EnterpriseERP.API.Data
                 .HasOne(so => so.Salesman)
                 .WithMany()
                 .HasForeignKey(so => so.SalesmanId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            modelBuilder.Entity<SalesOrder>()
+                .HasIndex(so => so.BranchID);
+            modelBuilder.Entity<SalesOrder>()
+                .HasOne(so => so.Branch)
+                .WithMany()
+                .HasForeignKey(so => so.BranchID)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            modelBuilder.Entity<PurchaseOrder>()
+                .HasIndex(po => po.BranchID);
+            modelBuilder.Entity<PurchaseOrder>()
+                .HasOne<Branch>()
+                .WithMany()
+                .HasForeignKey(po => po.BranchID)
+                .OnDelete(DeleteBehavior.SetNull);
+            modelBuilder.Entity<PurchaseOrder>()
+                .HasOne<Warehouse>()
+                .WithMany()
+                .HasForeignKey(po => po.WarehouseID)
                 .OnDelete(DeleteBehavior.SetNull);
 
             modelBuilder.Entity<SalesOrderItem>().Property(soi => soi.Quantity).HasPrecision(18, 2);
@@ -691,6 +913,24 @@ namespace EnterpriseERP.API.Data
 
             modelBuilder.Entity<AuditLog>()
                 .HasIndex(al => al.Timestamp);
+
+            modelBuilder.Entity<Invoice>()
+                .HasIndex(i => i.BranchID);
+
+            modelBuilder.Entity<Invoice>()
+                .HasOne(i => i.Branch)
+                .WithMany()
+                .HasForeignKey(i => i.BranchID)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            modelBuilder.Entity<JournalEntry>()
+                .HasIndex(j => j.BranchID);
+
+            modelBuilder.Entity<JournalEntry>()
+                .HasOne(j => j.Branch)
+                .WithMany()
+                .HasForeignKey(j => j.BranchID)
+                .OnDelete(DeleteBehavior.SetNull);
 
             modelBuilder.Entity<Invoice>()
                 .HasOne(i => i.Customer)

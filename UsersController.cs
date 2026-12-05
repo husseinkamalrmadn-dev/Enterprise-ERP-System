@@ -3,6 +3,7 @@ using EnterpriseERP.API.Services;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.ComponentModel.DataAnnotations;
 
 namespace EnterpriseERP.API.Controllers
 {
@@ -26,26 +27,32 @@ namespace EnterpriseERP.API.Controllers
         {
             var users = await _context.AppUsers
                 .AsNoTracking()
+                .Include(u => u.BranchAccess)
                 .OrderBy(u => u.Id)
-                .Select(u => new UserProfileDto
+                .ToListAsync();
+
+            return Ok(users.Select(u => new UserProfileDto
                 {
                     Id = u.Id,
                     Username = u.Username,
+                    Email = u.Email,
                     FullName = u.FullName,
                     Role = u.Role,
                     IsActive = u.IsActive,
-                    CreatedAt = u.CreatedAt
+                    CreatedAt = u.CreatedAt,
+                    BranchIds = u.BranchAccess.Select(access => access.BranchID).ToList()
                 })
-                .ToListAsync();
-
-            return Ok(users);
+                .ToList());
         }
 
         // GET: api/users/5
         [HttpGet("{id:int}")]
         public async Task<IActionResult> GetUser(int id)
         {
-            var user = await _context.AppUsers.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id);
+            var user = await _context.AppUsers
+                .AsNoTracking()
+                .Include(u => u.BranchAccess)
+                .FirstOrDefaultAsync(u => u.Id == id);
             if (user == null)
             {
                 return NotFound(new { message = $"المستخدم #{id} غير موجود." });
@@ -55,10 +62,12 @@ namespace EnterpriseERP.API.Controllers
             {
                 Id = user.Id,
                 Username = user.Username,
+                Email = user.Email,
                 FullName = user.FullName,
                 Role = user.Role,
                 IsActive = user.IsActive,
-                CreatedAt = user.CreatedAt
+                CreatedAt = user.CreatedAt,
+                BranchIds = user.BranchAccess.Select(access => access.BranchID).ToList()
             });
         }
 
@@ -71,26 +80,56 @@ namespace EnterpriseERP.API.Controllers
                 return BadRequest(new { message = "اسم المستخدم والاسم الكامل وكلمة المرور مطلوبة." });
             }
 
-            if (dto.Password.Length < 6)
+            if (dto.Password.Length < 8)
             {
-                return BadRequest(new { message = "كلمة المرور يجب أن تكون 6 أحرف على الأقل." });
+                return BadRequest(new { message = "كلمة المرور يجب أن تكون 8 أحرف على الأقل." });
             }
 
             var normalizedUsername = dto.Username.Trim();
+            if (normalizedUsername.Length > 100 || dto.FullName.Trim().Length > 200)
+            {
+                return BadRequest(new { message = "اسم المستخدم أو الاسم الكامل يتجاوز الحد المسموح." });
+            }
+
             var exists = await _context.AppUsers.AnyAsync(u => u.Username.ToLower() == normalizedUsername.ToLower());
             if (exists)
             {
                 return BadRequest(new { message = $"اسم المستخدم '{normalizedUsername}' مستخدم مسبقاً." });
             }
 
+            var email = string.IsNullOrWhiteSpace(dto.Email) ? null : dto.Email.Trim().ToLowerInvariant();
+            if (email?.Length > 200 || (email != null && !new EmailAddressAttribute().IsValid(email)))
+            {
+                return BadRequest(new { message = "البريد الإلكتروني غير صالح أو يتجاوز الحد المسموح." });
+            }
+
+            if (email != null && await _context.AppUsers.AnyAsync(u => u.Email != null && u.Email.ToLower() == email))
+            {
+                return BadRequest(new { message = $"البريد الإلكتروني '{email}' مستخدم لحساب آخر." });
+            }
+
+            if (string.IsNullOrWhiteSpace(dto.Role) || !ErpRoles.All.Contains(dto.Role.Trim()))
+            {
+                return BadRequest(new { message = "الدور المحدد غير صالح." });
+            }
+
+            var branchIds = (dto.BranchIds ?? new List<int>()).Distinct().ToList();
+            if (branchIds.Any(id => id <= 0) ||
+                await _context.Branches.CountAsync(branch => branchIds.Contains(branch.BranchID) && branch.IsActive) != branchIds.Count)
+            {
+                return BadRequest(new { message = "واحد أو أكثر من الفروع المحددة غير موجود أو غير نشط." });
+            }
+
             var role = ErpRoles.Normalize(dto.Role);
             var user = new AppUser
             {
                 Username = normalizedUsername,
+                Email = email,
                 FullName = dto.FullName.Trim(),
                 Role = role,
                 IsActive = dto.IsActive,
-                CreatedAt = DateTime.Now
+                CreatedAt = DateTime.Now,
+                BranchAccess = branchIds.Select(branchId => new AppUserBranch { BranchID = branchId }).ToList()
             };
             user.PasswordHash = _passwordHasher.HashPassword(user, dto.Password);
 
@@ -111,10 +150,12 @@ namespace EnterpriseERP.API.Controllers
             {
                 Id = user.Id,
                 Username = user.Username,
+                Email = user.Email,
                 FullName = user.FullName,
                 Role = user.Role,
                 IsActive = user.IsActive,
-                CreatedAt = user.CreatedAt
+                CreatedAt = user.CreatedAt,
+                BranchIds = branchIds
             });
         }
 
@@ -135,11 +176,33 @@ namespace EnterpriseERP.API.Controllers
 
             if (!string.IsNullOrWhiteSpace(dto.FullName))
             {
+                if (dto.FullName.Trim().Length > 200)
+                {
+                    return BadRequest(new { message = "الاسم الكامل يتجاوز الحد المسموح." });
+                }
                 user.FullName = dto.FullName.Trim();
+            }
+
+            if (dto.Email != null)
+            {
+                var email = string.IsNullOrWhiteSpace(dto.Email) ? null : dto.Email.Trim().ToLowerInvariant();
+                if (email?.Length > 200 || (email != null && !new EmailAddressAttribute().IsValid(email)))
+                {
+                    return BadRequest(new { message = "البريد الإلكتروني غير صالح أو يتجاوز الحد المسموح." });
+                }
+                if (email != null && await _context.AppUsers.AnyAsync(u => u.Id != id && u.Email != null && u.Email.ToLower() == email))
+                {
+                    return BadRequest(new { message = $"البريد الإلكتروني '{email}' مستخدم لحساب آخر." });
+                }
+                user.Email = email;
             }
 
             if (!string.IsNullOrWhiteSpace(dto.Role))
             {
+                if (!ErpRoles.All.Contains(dto.Role.Trim()))
+                {
+                    return BadRequest(new { message = "الدور المحدد غير صالح." });
+                }
                 var nextRole = ErpRoles.Normalize(dto.Role);
                 if (user.Role.Equals(ErpRoles.Admin, StringComparison.OrdinalIgnoreCase) &&
                     !nextRole.Equals(ErpRoles.Admin, StringComparison.OrdinalIgnoreCase))
@@ -168,11 +231,31 @@ namespace EnterpriseERP.API.Controllers
 
             if (!string.IsNullOrWhiteSpace(dto.Password))
             {
-                if (dto.Password.Length < 6)
+                if (dto.Password.Length < 8 || dto.Password.Length > 128)
                 {
-                    return BadRequest(new { message = "كلمة المرور يجب أن تكون 6 أحرف على الأقل." });
+                    return BadRequest(new { message = "كلمة المرور يجب أن تكون بين 8 و128 حرفاً." });
                 }
                 user.PasswordHash = _passwordHasher.HashPassword(user, dto.Password);
+            }
+
+            if (dto.BranchIds != null)
+            {
+                var branchIds = dto.BranchIds.Distinct().ToList();
+                if (branchIds.Any(branchId => branchId <= 0) ||
+                    await _context.Branches.CountAsync(branch => branchIds.Contains(branch.BranchID) && branch.IsActive) != branchIds.Count)
+                {
+                    return BadRequest(new { message = "واحد أو أكثر من الفروع المحددة غير موجود أو غير نشط." });
+                }
+
+                var existingAccess = await _context.AppUserBranches
+                    .Where(access => access.AppUserId == user.Id)
+                    .ToListAsync();
+                _context.AppUserBranches.RemoveRange(existingAccess);
+                _context.AppUserBranches.AddRange(branchIds.Select(branchId => new AppUserBranch
+                {
+                    AppUserId = user.Id,
+                    BranchID = branchId
+                }));
             }
 
             await _context.SaveChangesAsync();
@@ -191,10 +274,15 @@ namespace EnterpriseERP.API.Controllers
             {
                 Id = user.Id,
                 Username = user.Username,
+                Email = user.Email,
                 FullName = user.FullName,
                 Role = user.Role,
                 IsActive = user.IsActive,
-                CreatedAt = user.CreatedAt
+                CreatedAt = user.CreatedAt,
+                BranchIds = await _context.AppUserBranches
+                    .Where(access => access.AppUserId == user.Id)
+                    .Select(access => access.BranchID)
+                    .ToListAsync()
             });
         }
     }
@@ -203,26 +291,47 @@ namespace EnterpriseERP.API.Controllers
     {
         public int Id { get; set; }
         public string Username { get; set; } = string.Empty;
+        public string? Email { get; set; }
         public string FullName { get; set; } = string.Empty;
         public string Role { get; set; } = string.Empty;
         public bool IsActive { get; set; }
         public DateTime CreatedAt { get; set; }
+        public List<int> BranchIds { get; set; } = new();
     }
 
     public sealed class CreateUserDto
     {
+        [Required]
+        [StringLength(100)]
         public string Username { get; set; } = string.Empty;
+
+        [StringLength(200)]
+        [EmailAddress]
+        public string? Email { get; set; }
+
+        [Required]
+        [MinLength(8)]
+        [MaxLength(128)]
         public string Password { get; set; } = string.Empty;
+
+        [Required]
+        [StringLength(200)]
         public string FullName { get; set; } = string.Empty;
+
+        [Required]
+        [StringLength(30)]
         public string Role { get; set; } = "User";
         public bool IsActive { get; set; } = true;
+        public List<int> BranchIds { get; set; } = new();
     }
 
     public sealed class UpdateUserDto
     {
         public string? FullName { get; set; }
+        public string? Email { get; set; }
         public string? Role { get; set; }
         public bool? IsActive { get; set; }
         public string? Password { get; set; }
+        public List<int>? BranchIds { get; set; }
     }
 }

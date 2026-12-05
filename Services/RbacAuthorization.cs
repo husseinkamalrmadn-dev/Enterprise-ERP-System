@@ -41,38 +41,26 @@ namespace EnterpriseERP.API.Services
             string.Equals(role, Accountant, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
-        /// Resolves the caller role from authenticated ClaimsPrincipal (Bearer token) first,
-        /// then X-User-Role header, defaulting to Admin when unauthenticated without headers
-        /// so existing Swagger/integration checks remain compatible.
+        /// Resolves the caller role exclusively from the authenticated Bearer token claims.
+        /// Unauthenticated requests are treated as the least-privileged "User" role; they are
+        /// rejected earlier by the global authentication middleware and by RequireRole.
         /// </summary>
         public static string ResolveRole(HttpContext? httpContext)
         {
-            if (httpContext == null)
+            if (httpContext?.User?.Identity?.IsAuthenticated != true)
             {
-                return Admin;
+                return User;
             }
 
-            if (httpContext.User?.Identity?.IsAuthenticated == true)
+            foreach (var role in All)
             {
-                foreach (var role in All)
+                if (httpContext.User.IsInRole(role))
                 {
-                    if (httpContext.User.IsInRole(role))
-                    {
-                        return role;
-                    }
+                    return role;
                 }
             }
 
-            if (httpContext.Request.Headers.TryGetValue("X-User-Role", out var headerValues))
-            {
-                var raw = headerValues.FirstOrDefault()?.Trim();
-                if (!string.IsNullOrWhiteSpace(raw))
-                {
-                    return raw;
-                }
-            }
-
-            return Admin;
+            return User;
         }
 
         public static int? ResolveUserId(HttpContext? httpContext)
@@ -83,11 +71,8 @@ namespace EnterpriseERP.API.Services
 
         public static string ResolveActorName(HttpContext? httpContext, string? explicitActor = null)
         {
-            if (!string.IsNullOrWhiteSpace(explicitActor))
-            {
-                return explicitActor.Trim();
-            }
-
+            // The authenticated token identity always wins so audit trails cannot be spoofed
+            // through request body/header values.
             if (httpContext?.User?.Identity?.IsAuthenticated == true)
             {
                 var fullName = httpContext.User.FindFirst("fullName")?.Value;
@@ -101,16 +86,50 @@ namespace EnterpriseERP.API.Services
                 }
             }
 
-            if (httpContext != null && httpContext.Request.Headers.TryGetValue("X-User-Name", out var userName))
+            if (!string.IsNullOrWhiteSpace(explicitActor))
             {
-                var rawName = userName.FirstOrDefault()?.Trim();
-                if (!string.IsNullOrWhiteSpace(rawName))
+                return explicitActor.Trim();
+            }
+
+            return "System";
+        }
+
+        public static string ResolveUsername(HttpContext? httpContext)
+        {
+            if (httpContext?.User?.Identity?.IsAuthenticated == true)
+            {
+                return httpContext.User.Identity.Name ?? "system";
+            }
+            return "system";
+        }
+    }
+
+    public static class ErpBranch
+    {
+        public const string HeaderName = "X-Branch-ID";
+
+        /// <summary>
+        /// Resolves an explicit branch query filter, otherwise the branch selected by the frontend.
+        /// Returns null when no branch context is supplied (all branches).
+        /// </summary>
+        public static int? ResolveBranchId(HttpContext? httpContext, int? explicitBranchId = null)
+        {
+            if (explicitBranchId.HasValue && explicitBranchId.Value > 0)
+            {
+                return explicitBranchId.Value;
+            }
+
+            if (httpContext != null &&
+                httpContext.Request.Headers.TryGetValue(HeaderName, out var values))
+            {
+                var raw = values.FirstOrDefault()?.Trim();
+                if (int.TryParse(raw, out var id) && id > 0)
                 {
-                    return rawName;
+                    return id;
                 }
             }
 
-            return ResolveRole(httpContext);
+            return null;
         }
     }
 
@@ -224,9 +243,11 @@ namespace EnterpriseERP.API.Services
     }
 
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
-    public sealed class RequireRoleAttribute : Attribute, IAsyncActionFilter
+    public sealed class RequireRoleAttribute : Attribute, IAsyncActionFilter, IOrderedFilter
     {
         private readonly HashSet<string> _allowedRoles;
+
+        public int Order => int.MinValue;
 
         public RequireRoleAttribute(params string[] roles)
         {
@@ -235,6 +256,19 @@ namespace EnterpriseERP.API.Services
 
         public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
         {
+            if (context.HttpContext.User?.Identity?.IsAuthenticated != true)
+            {
+                context.Result = new ObjectResult(new
+                {
+                    code = "AUTH_REQUIRED",
+                    message = "يجب تسجيل الدخول أولاً للوصول إلى هذا الإجراء."
+                })
+                {
+                    StatusCode = StatusCodes.Status401Unauthorized
+                };
+                return;
+            }
+
             var role = ErpRoles.ResolveRole(context.HttpContext);
             if (!ErpRoles.All.Contains(role) || (_allowedRoles.Count > 0 && !_allowedRoles.Contains(role)))
             {

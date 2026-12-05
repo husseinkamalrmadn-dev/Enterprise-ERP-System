@@ -7,6 +7,7 @@ namespace EnterpriseERP.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
     public class EmployeesController : ControllerBase
     {
         private readonly AppDbContext _context;

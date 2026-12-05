@@ -6,14 +6,18 @@ namespace EnterpriseERP.API.Services
     public interface IAccountingService
     {
         Task<JournalEntry> PostJournalVoucherAsync(JournalEntry entry, string performedBy = "System Admin");
+        Task<JournalEntry> PostPurchaseOrderAsync(PurchaseOrder order, string supplierName, string performedBy = "System Admin");
+        Task<JournalEntry> PostSalesOrderAsync(SalesOrder order, string performedBy = "System Admin");
+        Task<JournalEntry> PostPayrollAsync(Payroll payroll, string employeeName, string performedBy = "System Admin");
         Task<JournalEntry?> PostSalesInvoiceAsync(Invoice invoice, string performedBy = "System Admin");
         Task<JournalEntry?> PostSalesReturnAsync(Invoice returnInvoice, string performedBy = "System Admin");
         Task<JournalEntry?> PostInvoicePaymentAsync(Invoice invoice, decimal amount, string paymentMethod = "Cash", string performedBy = "System Admin");
         Task<JournalEntry> PostReceiptAsync(ReceiptPaymentRequestDto request, string performedBy = "System Admin");
         Task<JournalEntry> PostPaymentAsync(ReceiptPaymentRequestDto request, string performedBy = "System Admin");
         Task<JournalEntry> ReverseJournalVoucherAsync(int entryId, string? reason = null, string performedBy = "System Accountant");
-        Task<TrialBalanceReportDto> GetTrialBalanceAsync(DateTime? startDate = null, DateTime? endDate = null);
-        Task<IncomeStatementReportDto> GetIncomeStatementAsync(DateTime? startDate = null, DateTime? endDate = null);
+        Task<TrialBalanceReportDto> GetTrialBalanceAsync(DateTime? startDate = null, DateTime? endDate = null, int? branchId = null, IReadOnlyCollection<int>? allowedBranchIds = null);
+        Task<IncomeStatementReportDto> GetIncomeStatementAsync(DateTime? startDate = null, DateTime? endDate = null, int? branchId = null, IReadOnlyCollection<int>? allowedBranchIds = null);
+        Task<BalanceSheetReportDto> GetBalanceSheetAsync(DateTime? asOfDate = null, int? branchId = null, IReadOnlyCollection<int>? allowedBranchIds = null);
     }
 
     public class AccountingService : IAccountingService
@@ -89,6 +93,10 @@ namespace EnterpriseERP.API.Services
 
                     line.Debit = Math.Round(line.Debit, 2, MidpointRounding.AwayFromZero);
                     line.Credit = Math.Round(line.Credit, 2, MidpointRounding.AwayFromZero);
+                    if (line.Debit == 0 && line.Credit == 0)
+                    {
+                        throw new InvalidOperationException("يجب أن تبقى قيمة المدين أو الدائن أكبر من صفر بعد التقريب إلى منزلتين.");
+                    }
                 }
 
                 var totalDebit = entry.Lines.Sum(l => l.Debit);
@@ -163,6 +171,28 @@ namespace EnterpriseERP.API.Services
                     }
                 }
 
+                if (entry.BranchID.HasValue && entry.BranchID.Value <= 0)
+                {
+                    throw new InvalidOperationException("معرّف الفرع غير صالح.");
+                }
+
+                if (entry.BranchID.HasValue)
+                {
+                    var branch = await _context.Branches.FindAsync(entry.BranchID.Value);
+                    if (branch == null)
+                    {
+                        throw new InvalidOperationException($"الفرع رقم #{entry.BranchID.Value} غير موجود.");
+                    }
+                    if (!branch.IsActive)
+                    {
+                        throw new InvalidOperationException($"الفرع ({branch.Code} - {branch.NameAr}) معطل ولا يقبل القيود.");
+                    }
+                }
+                else
+                {
+                    entry.BranchID = null;
+                }
+
                 if (string.IsNullOrWhiteSpace(entry.EntryNumber))
                 {
                     entry.EntryNumber = await GenerateUniqueEntryNumberAsync("JV");
@@ -208,6 +238,141 @@ namespace EnterpriseERP.API.Services
             });
         }
 
+        public async Task<JournalEntry> PostPurchaseOrderAsync(PurchaseOrder order, string supplierName, string performedBy = "System Admin")
+        {
+            return await ExecuteInTransactionAsync(async () =>
+            {
+                if (order.TotalAmount <= 0m)
+                {
+                    throw new InvalidOperationException("قيمة أمر الشراء المؤكد يجب أن تكون أكبر من صفر.");
+                }
+
+                if (await _context.JournalEntries.AnyAsync(entry =>
+                        entry.SourceDocument == "PurchaseOrder" && entry.SourceDocumentID == order.PurchaseOrderID))
+                {
+                    throw new InvalidOperationException($"تم ترحيل أمر الشراء #{order.OrderNumber} محاسبياً مسبقاً.");
+                }
+
+                var inventoryAccount = await GetAccountByCodeAsync("101040", "مخزون البضاعة بالمستودعات", "Inventory", "Asset", "Debit");
+                var payableAccount = await GetAccountByCodeAsync("201010", "حسابات الموردين والدائنون", "Accounts Payable", "Liability", "Credit");
+                var amount = Math.Round(order.TotalAmount, 2, MidpointRounding.AwayFromZero);
+                var entry = new JournalEntry
+                {
+                    TransactionDate = order.OrderDate,
+                    Description = $"قيد فاتورة مشتريات #{order.OrderNumber} من {supplierName}",
+                    Type = "Purchase",
+                    ReferenceNumber = order.OrderNumber,
+                    SourceDocument = "PurchaseOrder",
+                    SourceDocumentID = order.PurchaseOrderID,
+                    BranchID = order.BranchID,
+                    Lines = new List<JournalEntryLine>
+                    {
+                        new() { AccountID = inventoryAccount.AccountID, Debit = amount, Description = $"إضافة مخزون من أمر الشراء #{order.OrderNumber}" },
+                        new() { AccountID = payableAccount.AccountID, Credit = amount, Description = $"مستحق للمورد {supplierName}" }
+                    }
+                };
+
+                return await PostJournalVoucherAsync(entry, performedBy);
+            });
+        }
+
+        public async Task<JournalEntry> PostSalesOrderAsync(SalesOrder order, string performedBy = "System Admin")
+        {
+            return await ExecuteInTransactionAsync(async () =>
+            {
+                if (await _context.JournalEntries.AnyAsync(entry =>
+                        entry.SourceDocument == "SalesOrder" && entry.SourceDocumentID == order.OrderID))
+                {
+                    throw new InvalidOperationException($"تم ترحيل أمر البيع #{order.OrderNumber} محاسبياً مسبقاً.");
+                }
+
+                var rate = order.ExchangeRate > 0m ? order.ExchangeRate : 1m;
+                var total = Math.Round(order.BaseCurrencyTotal > 0m ? order.BaseCurrencyTotal : order.TotalAmount * rate, 2, MidpointRounding.AwayFromZero);
+                var tax = Math.Round(order.TaxAmount * rate, 2, MidpointRounding.AwayFromZero);
+                if (total <= 0m || tax < 0m || tax > total)
+                {
+                    throw new InvalidOperationException("إجمالي أمر البيع أو الضريبة غير صالح للترحيل المحاسبي.");
+                }
+
+                var receivableAccount = await GetAccountByCodeAsync("101030", "حسابات العملاء والمدينون", "Accounts Receivable", "Asset", "Debit");
+                var revenueAccount = await GetAccountByCodeAsync("401000", "إيرادات مبيعات الأجهزة والبرمجيات", "Sales Revenue", "Revenue", "Credit");
+                var vatAccount = await GetAccountByCodeAsync("201020", "ضريبة القيمة المضافة مخرجات مستحقة", "VAT Output Payable", "Liability", "Credit");
+                var lines = new List<JournalEntryLine>
+                {
+                    new() { AccountID = receivableAccount.AccountID, Debit = total, Description = $"مستحق أمر البيع #{order.OrderNumber}" }
+                };
+                var netRevenue = total - tax;
+                if (netRevenue > 0m)
+                {
+                    lines.Add(new JournalEntryLine
+                    {
+                        AccountID = revenueAccount.AccountID,
+                        Credit = netRevenue,
+                        Description = $"إيراد أمر البيع #{order.OrderNumber}"
+                    });
+                }
+                if (tax > 0m)
+                {
+                    lines.Add(new JournalEntryLine
+                    {
+                        AccountID = vatAccount.AccountID,
+                        Credit = tax,
+                        Description = $"ضريبة أمر البيع #{order.OrderNumber}"
+                    });
+                }
+
+                var entry = new JournalEntry
+                {
+                    TransactionDate = order.OrderDate,
+                    Description = $"قيد إيراد أمر بيع #{order.OrderNumber} ({order.CurrencyCode})",
+                    Type = "Sale",
+                    ReferenceNumber = order.OrderNumber,
+                    SourceDocument = "SalesOrder",
+                    SourceDocumentID = order.OrderID,
+                    BranchID = order.BranchID,
+                    Lines = lines
+                };
+                return await PostJournalVoucherAsync(entry, performedBy);
+            });
+        }
+
+        public async Task<JournalEntry> PostPayrollAsync(Payroll payroll, string employeeName, string performedBy = "System Admin")
+        {
+            return await ExecuteInTransactionAsync(async () =>
+            {
+                if (payroll.NetSalary <= 0m)
+                {
+                    throw new InvalidOperationException("صافي الراتب يجب أن يكون أكبر من صفر لترحيله محاسبياً.");
+                }
+
+                if (await _context.JournalEntries.AnyAsync(entry =>
+                        entry.SourceDocument == "Payroll" && entry.SourceDocumentID == payroll.PayrollID))
+                {
+                    throw new InvalidOperationException($"تم ترحيل مسير الراتب #{payroll.PayrollID} محاسبياً مسبقاً.");
+                }
+
+                var salaryAccount = await GetAccountByCodeAsync("601000", "مصروفات الرواتب والأجور", "Salaries & Wages Expense", "Expense", "Debit");
+                var cashAccount = await GetAccountByCodeAsync("101010", "الخزينة والصندوق الرئيسي", "Cash on Hand", "Asset", "Debit");
+                var amount = Math.Round(payroll.NetSalary, 2, MidpointRounding.AwayFromZero);
+                var entry = new JournalEntry
+                {
+                    TransactionDate = payroll.PaymentDate,
+                    Description = $"صرف راتب الموظف: {employeeName} عن شهر {payroll.PaymentDate:yyyy-MM}",
+                    Amount = amount,
+                    Type = "Expense",
+                    ReferenceNumber = $"PAY-{payroll.PayrollID}",
+                    SourceDocument = "Payroll",
+                    SourceDocumentID = payroll.PayrollID,
+                    Lines = new List<JournalEntryLine>
+                    {
+                        new() { AccountID = salaryAccount.AccountID, Debit = amount, Description = $"مصروف راتب {employeeName}" },
+                        new() { AccountID = cashAccount.AccountID, Credit = amount, Description = $"صرف راتب {employeeName}" }
+                    }
+                };
+                return await PostJournalVoucherAsync(entry, performedBy);
+            });
+        }
+
         public async Task<JournalEntry?> PostSalesInvoiceAsync(Invoice invoice, string performedBy = "System Admin")
         {
             return await ExecuteInTransactionAsync(async () =>
@@ -229,6 +394,7 @@ namespace EnterpriseERP.API.Services
                     ReferenceNumber = invoice.InvoiceNumber,
                     SourceDocument = "SalesInvoice",
                     SourceDocumentID = invoice.InvoiceID,
+                    BranchID = invoice.BranchID,
                     CreatedBy = performedBy,
                     Lines = new List<JournalEntryLine>()
                 };
@@ -376,6 +542,7 @@ namespace EnterpriseERP.API.Services
                     ReferenceNumber = returnInvoice.InvoiceNumber,
                     SourceDocument = "SalesReturn",
                     SourceDocumentID = returnInvoice.InvoiceID,
+                    BranchID = returnInvoice.BranchID,
                     CreatedBy = performedBy,
                     Lines = new List<JournalEntryLine>()
                 };
@@ -556,6 +723,7 @@ namespace EnterpriseERP.API.Services
                     ReferenceNumber = string.IsNullOrWhiteSpace(request.ReferenceNumber) ? $"RCT-{DateTime.Now:yyyyMMddHHmmss}" : request.ReferenceNumber.Trim(),
                     SourceDocument = string.IsNullOrWhiteSpace(request.SourceDocument) ? "Receipt" : request.SourceDocument.Trim(),
                     SourceDocumentID = request.SourceDocumentID,
+                    BranchID = request.BranchID,
                     CreatedBy = performedBy,
                     Lines = new List<JournalEntryLine>
                     {
@@ -612,6 +780,7 @@ namespace EnterpriseERP.API.Services
                     ReferenceNumber = string.IsNullOrWhiteSpace(request.ReferenceNumber) ? $"PAY-{DateTime.Now:yyyyMMddHHmmss}" : request.ReferenceNumber.Trim(),
                     SourceDocument = string.IsNullOrWhiteSpace(request.SourceDocument) ? "Payment" : request.SourceDocument.Trim(),
                     SourceDocumentID = request.SourceDocumentID,
+                    BranchID = request.BranchID,
                     CreatedBy = performedBy,
                     Lines = new List<JournalEntryLine>
                     {
@@ -686,6 +855,7 @@ namespace EnterpriseERP.API.Services
                     ReferenceNumber = entry.ReferenceNumber,
                     SourceDocument = "ManualReverse",
                     SourceDocumentID = entry.EntryID,
+                    BranchID = entry.BranchID,
                     CreatedBy = performedBy,
                     Lines = new List<JournalEntryLine>()
                 };
@@ -721,11 +891,10 @@ namespace EnterpriseERP.API.Services
             });
         }
 
-        public async Task<TrialBalanceReportDto> GetTrialBalanceAsync(DateTime? startDate = null, DateTime? endDate = null)
+        public async Task<TrialBalanceReportDto> GetTrialBalanceAsync(DateTime? startDate = null, DateTime? endDate = null, int? branchId = null, IReadOnlyCollection<int>? allowedBranchIds = null)
         {
             var accounts = await _context.Accounts
                 .AsNoTracking()
-                .Where(a => a.IsActive && a.IsPostingAllowed)
                 .OrderBy(a => a.AccountCode)
                 .ToListAsync();
 
@@ -734,6 +903,15 @@ namespace EnterpriseERP.API.Services
                 .Include(l => l.JournalEntry)
                 .Where(l => l.JournalEntry != null &&
                             (l.JournalEntry.IsPosted || l.JournalEntry.Status == "Posted" || l.JournalEntry.Status == "Reversed"));
+
+            if (branchId.HasValue && branchId.Value > 0)
+            {
+                linesQuery = linesQuery.Where(l => l.JournalEntry!.BranchID == branchId.Value);
+            }
+            else if (allowedBranchIds != null)
+            {
+                linesQuery = linesQuery.Where(l => l.JournalEntry!.BranchID.HasValue && allowedBranchIds.Contains(l.JournalEntry.BranchID.Value));
+            }
 
             var allLines = await linesQuery.Select(l => new
             {
@@ -762,6 +940,15 @@ namespace EnterpriseERP.API.Services
 
                 var netBalance = (openingDebit + periodDebit) - (openingCredit + periodCredit);
 
+                // Keep active posting accounts visible even at zero, and always include
+                // accounts that carry a historical/opening balance so an inactive account
+                // can never silently unbalance the report.
+                var hasActivity = accLines.Count > 0 || netBalance != 0m;
+                if (!hasActivity && (!acc.IsActive || !acc.IsPostingAllowed))
+                {
+                    continue;
+                }
+
                 decimal endingDebit = 0m;
                 decimal endingCredit = 0m;
 
@@ -785,6 +972,8 @@ namespace EnterpriseERP.API.Services
                     AccountNameEn = acc.AccountNameEn,
                     AccountType = acc.AccountType,
                     NormalBalance = acc.NormalBalance,
+                    IsActive = acc.IsActive,
+                    IsPostingAllowed = acc.IsPostingAllowed,
                     OpeningDebit = openingDebit,
                     OpeningCredit = openingCredit,
                     PeriodDebit = periodDebit,
@@ -799,6 +988,7 @@ namespace EnterpriseERP.API.Services
                 GeneratedAt = DateTime.Now,
                 StartDate = startDate,
                 EndDate = endDate,
+                BranchID = branchId,
                 TotalDebit = totalDebit,
                 TotalCredit = totalCredit,
                 IsBalanced = Math.Abs(totalDebit - totalCredit) < 0.01m,
@@ -806,20 +996,30 @@ namespace EnterpriseERP.API.Services
             };
         }
 
-        public async Task<IncomeStatementReportDto> GetIncomeStatementAsync(DateTime? startDate = null, DateTime? endDate = null)
+        public async Task<IncomeStatementReportDto> GetIncomeStatementAsync(DateTime? startDate = null, DateTime? endDate = null, int? branchId = null, IReadOnlyCollection<int>? allowedBranchIds = null)
         {
             var sDate = startDate?.Date ?? new DateTime(DateTime.Now.Year, 1, 1);
             var eDate = endDate.HasValue ? endDate.Value.Date.AddDays(1).AddTicks(-1) : DateTime.Today.AddDays(1).AddTicks(-1);
 
-            var lines = await _context.JournalEntryLines
+            var linesQuery = _context.JournalEntryLines
                 .AsNoTracking()
                 .Include(l => l.JournalEntry)
                 .Include(l => l.Account)
                 .Where(l => l.JournalEntry != null &&
                             (l.JournalEntry.IsPosted || l.JournalEntry.Status == "Posted" || l.JournalEntry.Status == "Reversed") &&
                             l.JournalEntry.TransactionDate >= sDate &&
-                            l.JournalEntry.TransactionDate <= eDate)
-                .ToListAsync();
+                            l.JournalEntry.TransactionDate <= eDate);
+
+            if (branchId.HasValue && branchId.Value > 0)
+            {
+                linesQuery = linesQuery.Where(l => l.JournalEntry!.BranchID == branchId.Value);
+            }
+            else if (allowedBranchIds != null)
+            {
+                linesQuery = linesQuery.Where(l => l.JournalEntry!.BranchID.HasValue && allowedBranchIds.Contains(l.JournalEntry.BranchID.Value));
+            }
+
+            var lines = await linesQuery.ToListAsync();
 
             var revenueItems = new List<FinancialStatementItemDto>();
             var cogsItems = new List<FinancialStatementItemDto>();
@@ -891,6 +1091,7 @@ namespace EnterpriseERP.API.Services
             {
                 StartDate = sDate,
                 EndDate = eDate,
+                BranchID = branchId,
                 TotalRevenue = totalRevenue,
                 TotalCogs = totalCogs,
                 GrossProfit = grossProfit,
@@ -901,6 +1102,114 @@ namespace EnterpriseERP.API.Services
                 Revenues = revenueItems,
                 CostOfGoodsSold = cogsItems,
                 OperatingExpenses = expenseItems
+            };
+        }
+
+        public async Task<BalanceSheetReportDto> GetBalanceSheetAsync(DateTime? asOfDate = null, int? branchId = null, IReadOnlyCollection<int>? allowedBranchIds = null)
+        {
+            var asOf = (asOfDate ?? DateTime.Now).Date;
+            var cutoff = asOf.AddDays(1).AddTicks(-1);
+
+            var linesQuery = _context.JournalEntryLines
+                .AsNoTracking()
+                .Include(l => l.JournalEntry)
+                .Include(l => l.Account)
+                .Where(l => l.JournalEntry != null &&
+                            (l.JournalEntry.IsPosted || l.JournalEntry.Status == "Posted" || l.JournalEntry.Status == "Reversed") &&
+                            l.JournalEntry.TransactionDate <= cutoff);
+
+            if (branchId.HasValue && branchId.Value > 0)
+            {
+                linesQuery = linesQuery.Where(l => l.JournalEntry!.BranchID == branchId.Value);
+            }
+            else if (allowedBranchIds != null)
+            {
+                linesQuery = linesQuery.Where(l => l.JournalEntry!.BranchID.HasValue && allowedBranchIds.Contains(l.JournalEntry.BranchID.Value));
+            }
+
+            var lines = await linesQuery.ToListAsync();
+
+            var assetItems = new List<FinancialStatementItemDto>();
+            var liabilityItems = new List<FinancialStatementItemDto>();
+            var equityItems = new List<FinancialStatementItemDto>();
+
+            decimal currentEarnings = 0m;
+
+            foreach (var grp in lines.Where(l => l.Account != null).GroupBy(l => l.AccountID))
+            {
+                var acc = grp.First().Account!;
+                var debitTotal = grp.Sum(l => l.Debit);
+                var creditTotal = grp.Sum(l => l.Credit);
+
+                var item = new FinancialStatementItemDto
+                {
+                    AccountCode = acc.AccountCode,
+                    AccountName = acc.AccountNameAr,
+                    AccountNameEn = acc.AccountNameEn
+                };
+
+                switch (acc.AccountType)
+                {
+                    case "Asset":
+                        item.Amount = debitTotal - creditTotal;
+                        if (item.Amount != 0m) assetItems.Add(item);
+                        break;
+
+                    case "Liability":
+                        item.Amount = creditTotal - debitTotal;
+                        if (item.Amount != 0m) liabilityItems.Add(item);
+                        break;
+
+                    case "Equity":
+                        item.Amount = creditTotal - debitTotal;
+                        if (item.Amount != 0m) equityItems.Add(item);
+                        break;
+
+                    case "Revenue":
+                        currentEarnings += creditTotal - debitTotal;
+                        break;
+
+                    case "Expense":
+                        currentEarnings += creditTotal - debitTotal;
+                        break;
+                }
+            }
+
+            if (currentEarnings != 0m)
+            {
+                equityItems.Add(new FinancialStatementItemDto
+                {
+                    AccountCode = "390000",
+                    AccountName = "صافي الربح / الخسارة (الفترة حتى تاريخ الميزانية)",
+                    AccountNameEn = "Current Period Earnings",
+                    Amount = currentEarnings
+                });
+            }
+
+            assetItems = assetItems.OrderBy(a => a.AccountCode).ToList();
+            liabilityItems = liabilityItems.OrderBy(a => a.AccountCode).ToList();
+            equityItems = equityItems.OrderBy(a => a.AccountCode).ToList();
+
+            var totalAssets = assetItems.Sum(a => a.Amount);
+            var totalLiabilities = liabilityItems.Sum(a => a.Amount);
+            var totalEquity = equityItems.Sum(a => a.Amount);
+            var totalLiabilitiesAndEquity = totalLiabilities + totalEquity;
+
+            return new BalanceSheetReportDto
+            {
+                GeneratedAt = DateTime.Now,
+                AsOfDate = asOf,
+                BranchID = branchId,
+                TotalAssets = totalAssets,
+                TotalLiabilities = totalLiabilities,
+                TotalEquity = totalEquity,
+                TotalLiabilitiesAndEquity = totalLiabilitiesAndEquity,
+                Difference = totalAssets - totalLiabilitiesAndEquity,
+                IsBalanced = Math.Abs(totalAssets - totalLiabilitiesAndEquity) < 0.01m,
+                CurrentEarnings = currentEarnings,
+                Assets = assetItems,
+                Liabilities = liabilityItems,
+                Equity = equityItems
             };
         }
 
@@ -977,6 +1286,7 @@ namespace EnterpriseERP.API.Services
         public string? SourceDocument { get; set; }
         public int? SourceDocumentID { get; set; }
         public string? Description { get; set; }
+        public int? BranchID { get; set; }
         public string? CreatedBy { get; set; }
     }
 
@@ -985,6 +1295,7 @@ namespace EnterpriseERP.API.Services
         public DateTime GeneratedAt { get; set; }
         public DateTime? StartDate { get; set; }
         public DateTime? EndDate { get; set; }
+        public int? BranchID { get; set; }
         public decimal TotalDebit { get; set; }
         public decimal TotalCredit { get; set; }
         public bool IsBalanced { get; set; }
@@ -999,6 +1310,8 @@ namespace EnterpriseERP.API.Services
         public string AccountNameEn { get; set; } = string.Empty;
         public string AccountType { get; set; } = string.Empty;
         public string NormalBalance { get; set; } = string.Empty;
+        public bool IsActive { get; set; }
+        public bool IsPostingAllowed { get; set; }
         public decimal OpeningDebit { get; set; }
         public decimal OpeningCredit { get; set; }
         public decimal PeriodDebit { get; set; }
@@ -1011,6 +1324,7 @@ namespace EnterpriseERP.API.Services
     {
         public DateTime StartDate { get; set; }
         public DateTime EndDate { get; set; }
+        public int? BranchID { get; set; }
         public decimal TotalRevenue { get; set; }
         public decimal TotalCogs { get; set; }
         public decimal GrossProfit { get; set; }
@@ -1029,5 +1343,22 @@ namespace EnterpriseERP.API.Services
         public string AccountName { get; set; } = string.Empty;
         public string AccountNameEn { get; set; } = string.Empty;
         public decimal Amount { get; set; }
+    }
+
+    public class BalanceSheetReportDto
+    {
+        public DateTime GeneratedAt { get; set; }
+        public DateTime AsOfDate { get; set; }
+        public int? BranchID { get; set; }
+        public decimal TotalAssets { get; set; }
+        public decimal TotalLiabilities { get; set; }
+        public decimal TotalEquity { get; set; }
+        public decimal TotalLiabilitiesAndEquity { get; set; }
+        public decimal Difference { get; set; }
+        public decimal CurrentEarnings { get; set; }
+        public bool IsBalanced { get; set; }
+        public List<FinancialStatementItemDto> Assets { get; set; } = new();
+        public List<FinancialStatementItemDto> Liabilities { get; set; } = new();
+        public List<FinancialStatementItemDto> Equity { get; set; } = new();
     }
 }

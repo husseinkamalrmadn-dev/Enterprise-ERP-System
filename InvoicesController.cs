@@ -2,11 +2,13 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using EnterpriseERP.API.Data;
 using EnterpriseERP.API.Services;
+using System.Data;
 
 namespace EnterpriseERP.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [RequireInvoiceBranchAccess]
     public class InvoicesController : ControllerBase
     {
         private static readonly HashSet<string> ValidDocumentTypes = new(StringComparer.OrdinalIgnoreCase)
@@ -16,11 +18,19 @@ namespace EnterpriseERP.API.Controllers
 
         private readonly AppDbContext _context;
         private readonly IAccountingService _accountingService;
+        private readonly BranchAccessService _branchAccess;
+        private readonly PricingMatrixService _pricingMatrix;
 
-        public InvoicesController(AppDbContext context, IAccountingService accountingService)
+        public InvoicesController(
+            AppDbContext context,
+            IAccountingService accountingService,
+            BranchAccessService branchAccess,
+            PricingMatrixService pricingMatrix)
         {
             _context = context;
             _accountingService = accountingService;
+            _branchAccess = branchAccess;
+            _pricingMatrix = pricingMatrix;
         }
 
         // 1. GET: api/Invoices
@@ -32,8 +42,11 @@ namespace EnterpriseERP.API.Controllers
             [FromQuery] int? warehouseId = null,
             [FromQuery] DateTime? startDate = null,
             [FromQuery] DateTime? endDate = null,
-            [FromQuery] string? search = null)
+            [FromQuery] string? search = null,
+            [FromQuery] int? branchId = null)
         {
+            var effectiveBranchId = ErpBranch.ResolveBranchId(HttpContext, branchId);
+
             var query = _context.Invoices
                 .AsNoTracking()
                 .Include(i => i.Customer)
@@ -42,6 +55,16 @@ namespace EnterpriseERP.API.Controllers
                 .Include(i => i.Salesman)
                 .Include(i => i.Items)
                 .AsQueryable();
+
+            if (effectiveBranchId.HasValue)
+            {
+                query = query.Where(i => i.BranchID == effectiveBranchId.Value);
+            }
+            else if (ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                var accessibleBranchIds = await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
+                query = query.Where(invoice => invoice.BranchID.HasValue && accessibleBranchIds.Contains(invoice.BranchID.Value));
+            }
 
             if (!string.IsNullOrWhiteSpace(documentType))
             {
@@ -274,8 +297,31 @@ namespace EnterpriseERP.API.Controllers
 
         // 2c. POST: api/Invoices/Simulate - Pre-flight Credit Control, Available Stock & Profit Margin Preview
         [HttpPost("Simulate")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Sales, ErpRoles.User)]
         public async Task<ActionResult<object>> SimulateInvoice([FromBody] CreateInvoiceDto dto)
         {
+            var requestedBranchId = ErpBranch.ResolveBranchId(HttpContext, dto.BranchID ?? dto.BranchId);
+            if (requestedBranchId.HasValue)
+            {
+                if (!await _branchAccess.CanAccessBranchAsync(HttpContext, requestedBranchId.Value))
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بمعاينة مستندات هذا الفرع." });
+                }
+            }
+            else if (ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                var accessibleBranchIds = await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
+                if (accessibleBranchIds.Count == 0)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "لا يوجد لديك فرع نشط ومصرح به." });
+                }
+                if (accessibleBranchIds.Count > 1)
+                {
+                    return BadRequest(new { message = "يرجى اختيار الفرع لمعاينة المستند." });
+                }
+                requestedBranchId = accessibleBranchIds[0];
+            }
+
             if (dto.Items == null || !dto.Items.Any())
             {
                 return BadRequest(new { message = "يجب إضافة بند واحد على الأقل للمعاينة." });
@@ -292,6 +338,23 @@ namespace EnterpriseERP.API.Controllers
             {
                 return BadRequest(new { message = $"المستودع المحدد #{dto.WarehouseID} غير موجود." });
             }
+            if (warehouse.BranchID.HasValue)
+            {
+                if (requestedBranchId.HasValue && requestedBranchId.Value != warehouse.BranchID.Value)
+                {
+                    return BadRequest(new { message = "المستودع لا يتبع الفرع المحدد." });
+                }
+                requestedBranchId = warehouse.BranchID;
+            }
+            else if (requestedBranchId.HasValue || ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                return BadRequest(new { message = "يجب ربط المستودع بفرع قبل إصدار مستندات الفرع." });
+            }
+            if (requestedBranchId.HasValue &&
+                !await _context.Branches.AnyAsync(branch => branch.BranchID == requestedBranchId.Value && branch.IsActive))
+            {
+                return BadRequest(new { message = "الفرع المرتبط بالمستودع غير نشط." });
+            }
 
             var productIds = dto.Items.Select(x => x.ProductID).Distinct().ToList();
             var products = await _context.Products.AsNoTracking().Where(p => productIds.Contains(p.ProductID)).ToDictionaryAsync(p => p.ProductID);
@@ -305,9 +368,9 @@ namespace EnterpriseERP.API.Controllers
                 {
                     return BadRequest(new { message = $"المنتج #{item.ProductID} غير موجود." });
                 }
-                if (item.Quantity <= 0)
+                if (item.Quantity <= 0 || decimal.Truncate(item.Quantity) != item.Quantity)
                 {
-                    return BadRequest(new { message = "كمية البند يجب أن تكون أكبر من صفر." });
+                    return BadRequest(new { message = "كمية البند يجب أن تكون عدداً صحيحاً أكبر من صفر." });
                 }
             }
 
@@ -319,7 +382,13 @@ namespace EnterpriseERP.API.Controllers
 
             var role = ErpRoles.ResolveRole(HttpContext);
             var canViewMargins = ErpRoles.IsPrivilegedMarginViewer(role);
-            var calc = CalculateInvoiceTotals(dto, products, role);
+            var priceOverrides = await _pricingMatrix.GetEffectivePricesAsync(
+                productIds,
+                dto.CustomerID,
+                requestedBranchId,
+                currencyCheck.CurrencyCode,
+                currencyCheck.ExchangeRate);
+            var calc = CalculateInvoiceTotals(dto, products, role, priceOverrides);
             if (!calc.IsValid)
             {
                 return BadRequest(new
@@ -342,6 +411,9 @@ namespace EnterpriseERP.API.Controllers
             {
                 var prod = products[line.ProductID];
                 whStocks.TryGetValue(line.ProductID, out var whs);
+                var warehouseAvailable = whs != null
+                    ? Math.Max(0m, whs.QuantityOnHand - whs.QuantityReserved)
+                    : warehouse.BranchID.HasValue ? 0m : prod.StockQuantity;
                 return new
                 {
                     line.ProductID,
@@ -350,7 +422,8 @@ namespace EnterpriseERP.API.Controllers
                     requestedQuantity = line.Quantity,
                     globalAvailableStock = prod.StockQuantity,
                     warehouseOnHand = whs?.QuantityOnHand ?? 0m,
-                    isStockSufficient = prod.StockQuantity >= line.Quantity,
+                    warehouseAvailable,
+                    isStockSufficient = prod.StockQuantity >= line.Quantity && warehouseAvailable >= line.Quantity,
                     priceTierUsed = line.PriceTierUsed,
                     unitPrice = line.UnitPrice,
                     costPrice = canViewMargins ? line.CostPrice : 0m,
@@ -400,7 +473,7 @@ namespace EnterpriseERP.API.Controllers
         // 3. POST: api/Invoices - معالجة الفاتورة مع فحص الائتمان وحجز المخزون والقيود المحاسبية التلقائية
         [HttpPost]
         [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Sales, ErpRoles.User)]
-        public async Task<ActionResult<Invoice>> PostInvoice([FromBody] CreateInvoiceDto dto, [FromHeader(Name = "X-User-Role")] string? userRole = null)
+        public async Task<ActionResult<Invoice>> PostInvoice([FromBody] CreateInvoiceDto dto)
         {
             if (!ModelState.IsValid)
             {
@@ -455,6 +528,64 @@ namespace EnterpriseERP.API.Controllers
                 return BadRequest(new { message = currencyCheck.ErrorMessage });
             }
 
+            var effectiveBranchId = ErpBranch.ResolveBranchId(HttpContext, dto.BranchID ?? dto.BranchId);
+            if (!effectiveBranchId.HasValue && ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                var accessibleBranchIds = await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
+                if (accessibleBranchIds.Count == 1)
+                {
+                    effectiveBranchId = accessibleBranchIds[0];
+                }
+                else if (accessibleBranchIds.Count == 0)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "لا يوجد لديك فرع نشط ومصرح به لإصدار المستندات." });
+                }
+                else
+                {
+                    return BadRequest(new { message = "يرجى اختيار الفرع لإصدار المستند." });
+                }
+            }
+
+            if (effectiveBranchId.HasValue)
+            {
+                if (!await _branchAccess.CanAccessBranchAsync(HttpContext, effectiveBranchId.Value))
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بإصدار مستندات لهذا الفرع." });
+                }
+
+                var branch = await _context.Branches.FindAsync(effectiveBranchId.Value);
+                if (branch == null)
+                {
+                    return BadRequest(new { message = $"الفرع المحدد #{effectiveBranchId.Value} غير موجود." });
+                }
+                if (!branch.IsActive)
+                {
+                    return BadRequest(new { message = $"الفرع ({branch.Code} - {branch.NameAr}) معطل ولا يمكن إصدار مستندات عليه." });
+                }
+            }
+            if (warehouse.BranchID.HasValue)
+            {
+                if (effectiveBranchId.HasValue && effectiveBranchId.Value != warehouse.BranchID.Value)
+                {
+                    return BadRequest(new { message = "المستودع لا يتبع الفرع المحدد." });
+                }
+                effectiveBranchId ??= warehouse.BranchID;
+            }
+            else if (effectiveBranchId.HasValue || ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                return BadRequest(new { message = "يجب ربط المستودع بفرع قبل إصدار مستندات الفرع." });
+            }
+            if (effectiveBranchId.HasValue &&
+                !await _context.Branches.AnyAsync(branch => branch.BranchID == effectiveBranchId.Value && branch.IsActive))
+            {
+                return BadRequest(new { message = "الفرع المرتبط بالمستودع غير نشط." });
+            }
+            if (effectiveBranchId.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, effectiveBranchId.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بإصدار مستندات لهذا الفرع." });
+            }
+
             Invoice? relatedInvoice = null;
             if (dto.RelatedInvoiceID.HasValue && dto.RelatedInvoiceID.Value > 0)
             {
@@ -474,18 +605,22 @@ namespace EnterpriseERP.API.Controllers
                 {
                     return BadRequest(new { message = $"المنتج #{item.ProductID} غير موجود." });
                 }
-                if (item.Quantity <= 0)
+                if (item.Quantity <= 0 || decimal.Truncate(item.Quantity) != item.Quantity)
                 {
-                    return BadRequest(new { message = "كمية البند يجب أن تكون أكبر من صفر." });
+                    return BadRequest(new { message = "كمية البند يجب أن تكون عدداً صحيحاً أكبر من صفر." });
                 }
             }
 
-            var activeRole = !string.IsNullOrWhiteSpace(userRole) && HttpContext.User?.Identity?.IsAuthenticated != true
-                ? userRole.Trim()
-                : ErpRoles.ResolveRole(HttpContext);
-            var actorName = ErpRoles.ResolveActorName(HttpContext, dto.CreatedBy);
+            var activeRole = ErpRoles.ResolveRole(HttpContext);
+            var actorName = ErpRoles.ResolveActorName(HttpContext);
 
-            var calc = CalculateInvoiceTotals(dto, products, activeRole);
+            var priceOverrides = await _pricingMatrix.GetEffectivePricesAsync(
+                productIds,
+                dto.CustomerID,
+                effectiveBranchId,
+                currencyCheck.CurrencyCode,
+                currencyCheck.ExchangeRate);
+            var calc = CalculateInvoiceTotals(dto, products, activeRole, priceOverrides);
             if (!calc.IsValid)
             {
                 return BadRequest(new
@@ -547,7 +682,7 @@ namespace EnterpriseERP.API.Controllers
                 RelatedInvoiceID = relatedInvoice?.InvoiceID,
                 CustomerID = dto.CustomerID,
                 CustomerTaxNumber = !string.IsNullOrWhiteSpace(dto.CustomerTaxNumber) ? dto.CustomerTaxNumber.Trim() : customer.TaxNumber,
-                BranchID = dto.BranchID ?? dto.BranchId,
+                BranchID = effectiveBranchId,
                 WarehouseID = dto.WarehouseID,
                 CostCenterID = dto.CostCenterID > 0 ? dto.CostCenterID : null,
                 SalesmanId = salesmanId,
@@ -575,7 +710,7 @@ namespace EnterpriseERP.API.Controllers
             };
 
             // Transactional Execution
-            await using var transaction = await _context.Database.BeginTransactionAsync();
+            await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
             try
             {
                 if (invoice.DocumentType == "Invoice" && invoice.Status != "Draft")
@@ -687,15 +822,44 @@ namespace EnterpriseERP.API.Controllers
                 {
                     return BadRequest(new { message = $"المنتج #{item.ProductID} غير موجود." });
                 }
-                if (item.Quantity <= 0)
+                if (item.Quantity <= 0 || decimal.Truncate(item.Quantity) != item.Quantity)
                 {
-                    return BadRequest(new { message = "كمية البند يجب أن تكون أكبر من صفر." });
+                    return BadRequest(new { message = "كمية البند يجب أن تكون عدداً صحيحاً أكبر من صفر." });
                 }
             }
 
             var activeRole = ErpRoles.ResolveRole(HttpContext);
             var actorName = ErpRoles.ResolveActorName(HttpContext, dto.CreatedBy);
-            var calc = CalculateInvoiceTotals(dto, products, activeRole);
+            var effectiveBranchId = ErpBranch.ResolveBranchId(HttpContext, dto.BranchID ?? dto.BranchId) ?? existing.BranchID;
+            if (warehouse.BranchID.HasValue)
+            {
+                if (effectiveBranchId.HasValue && effectiveBranchId.Value != warehouse.BranchID.Value)
+                {
+                    return BadRequest(new { message = "المستودع لا يتبع الفرع المحدد." });
+                }
+                effectiveBranchId ??= warehouse.BranchID;
+            }
+            else if (effectiveBranchId.HasValue || ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                return BadRequest(new { message = "يجب ربط المستودع بفرع قبل تعديل مستندات الفرع." });
+            }
+            if (effectiveBranchId.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, effectiveBranchId.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بتعديل مستندات هذا الفرع." });
+            }
+            if (effectiveBranchId.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, effectiveBranchId.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بتعديل مستندات هذا الفرع." });
+            }
+            var priceOverrides = await _pricingMatrix.GetEffectivePricesAsync(
+                productIds,
+                dto.CustomerID,
+                effectiveBranchId,
+                currencyCheck.CurrencyCode,
+                currencyCheck.ExchangeRate);
+            var calc = CalculateInvoiceTotals(dto, products, activeRole, priceOverrides);
             if (!calc.IsValid)
             {
                 return BadRequest(new
@@ -713,6 +877,7 @@ namespace EnterpriseERP.API.Controllers
 
             existing.CustomerID = dto.CustomerID;
             existing.CustomerTaxNumber = !string.IsNullOrWhiteSpace(dto.CustomerTaxNumber) ? dto.CustomerTaxNumber.Trim() : customer.TaxNumber;
+            existing.BranchID = effectiveBranchId;
             existing.WarehouseID = dto.WarehouseID;
             existing.CostCenterID = dto.CostCenterID > 0 ? dto.CostCenterID : null;
             existing.SalesmanId = dto.SalesmanId > 0 ? dto.SalesmanId : existing.SalesmanId;
@@ -757,8 +922,7 @@ namespace EnterpriseERP.API.Controllers
         public async Task<IActionResult> ConvertDocument(
             int id,
             [FromQuery] string targetType = "Invoice",
-            [FromQuery] bool allowCreditOverride = false,
-            [FromHeader(Name = "X-User-Role")] string? userRole = null)
+            [FromQuery] bool allowCreditOverride = false)
         {
             if (id <= 0)
             {
@@ -787,10 +951,10 @@ namespace EnterpriseERP.API.Controllers
                 return BadRequest(new { message = $"المستند محول بالفعل إلى نوع {normalizedTarget}." });
             }
 
-            var activeRole = !string.IsNullOrWhiteSpace(userRole) ? userRole.Trim() : ErpRoles.ResolveRole(HttpContext);
+            var activeRole = ErpRoles.ResolveRole(HttpContext);
             var actorName = ErpRoles.ResolveActorName(HttpContext);
 
-            await using var transaction = await _context.Database.BeginTransactionAsync();
+            await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
             try
             {
                 if (currentType == "Quotation" && normalizedTarget == "SalesOrder")
@@ -880,8 +1044,7 @@ namespace EnterpriseERP.API.Controllers
         [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Sales)]
         public async Task<IActionResult> IssueDraftInvoice(
             int id,
-            [FromQuery] bool allowCreditOverride = false,
-            [FromHeader(Name = "X-User-Role")] string? userRole = null)
+            [FromQuery] bool allowCreditOverride = false)
         {
             if (id <= 0)
             {
@@ -903,7 +1066,7 @@ namespace EnterpriseERP.API.Controllers
                 return BadRequest(new { message = "يمكن إصدار الفواتير التي في حالة المسودة (Draft) فقط." });
             }
 
-            var activeRole = !string.IsNullOrWhiteSpace(userRole) ? userRole.Trim() : ErpRoles.ResolveRole(HttpContext);
+            var activeRole = ErpRoles.ResolveRole(HttpContext);
             var actorName = ErpRoles.ResolveActorName(HttpContext);
             var isCash = invoice.PaymentTerms.Equals("Cash", StringComparison.OrdinalIgnoreCase);
 
@@ -924,7 +1087,7 @@ namespace EnterpriseERP.API.Controllers
                 }
             }
 
-            await using var transaction = await _context.Database.BeginTransactionAsync();
+            await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
             try
             {
                 await DeductStockAsync(invoice);
@@ -967,8 +1130,7 @@ namespace EnterpriseERP.API.Controllers
         [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Sales)]
         public async Task<IActionResult> ApproveDocument(
             int id,
-            [FromQuery] bool allowCreditOverride = false,
-            [FromHeader(Name = "X-User-Role")] string? userRole = null)
+            [FromQuery] bool allowCreditOverride = false)
         {
             var invoice = await _context.Invoices.AsNoTracking().FirstOrDefaultAsync(i => i.InvoiceID == id);
             if (invoice == null)
@@ -978,17 +1140,17 @@ namespace EnterpriseERP.API.Controllers
 
             if (invoice.DocumentType == "Quotation")
             {
-                return await ConvertDocument(id, "SalesOrder", allowCreditOverride, userRole);
+                return await ConvertDocument(id, "SalesOrder", allowCreditOverride);
             }
 
             if (invoice.DocumentType == "SalesOrder")
             {
-                return await ConvertDocument(id, "Invoice", allowCreditOverride, userRole);
+                return await ConvertDocument(id, "Invoice", allowCreditOverride);
             }
 
             if (invoice.DocumentType == "Invoice" && invoice.Status == "Draft")
             {
-                return await IssueDraftInvoice(id, allowCreditOverride, userRole);
+                return await IssueDraftInvoice(id, allowCreditOverride);
             }
 
             return BadRequest(new { message = $"المستند #{invoice.InvoiceNumber} معتمد مسبقاً (الحالة: {invoice.Status})." });
@@ -1212,34 +1374,64 @@ namespace EnterpriseERP.API.Controllers
 
         private async Task DeductStockAsync(Invoice invoice)
         {
+            var movements = new List<StockMovement>();
             foreach (var line in invoice.Items)
             {
                 var prod = await _context.Products.FindAsync(line.ProductID);
-                if (prod == null) continue;
+                if (prod == null)
+                {
+                    throw new InvalidOperationException($"الصنف #{line.ProductID} غير موجود أثناء صرف المخزون.");
+                }
 
                 if (prod.StockQuantity < line.Quantity)
                 {
                     throw new InvalidOperationException($"الرصيد المتاح من الصنف '{prod.ProductName}' ({prod.StockQuantity}) غير كافٍ لصرف الكمية المطلوبة ({line.Quantity}).");
                 }
 
-                prod.StockQuantity -= (int)line.Quantity;
-
                 var whStock = await _context.ProductStock
                     .FirstOrDefaultAsync(ps => ps.ProductID == line.ProductID && ps.WarehouseID == invoice.WarehouseID);
 
                 if (whStock != null)
                 {
-                    whStock.QuantityOnHand = Math.Max(0m, whStock.QuantityOnHand - line.Quantity);
+                    var available = whStock.QuantityOnHand - whStock.QuantityReserved;
+                    if (available < line.Quantity)
+                    {
+                        throw new InvalidOperationException($"الرصيد المتاح في المستودع غير كافٍ للصنف '{prod.ProductName}'.");
+                    }
+                    whStock.QuantityOnHand -= line.Quantity;
                 }
+                else if (await _context.Warehouses.AnyAsync(warehouse =>
+                             warehouse.WarehouseID == invoice.WarehouseID && warehouse.BranchID.HasValue))
+                {
+                    throw new InvalidOperationException($"لا يوجد رصيد مسجل للصنف '{prod.ProductName}' في المستودع المحدد.");
+                }
+
+                prod.StockQuantity -= (int)line.Quantity;
+                movements.Add(new StockMovement
+                {
+                    ProductID = line.ProductID,
+                    MovementType = "StockOut",
+                    SourceWarehouseID = invoice.WarehouseID,
+                    Quantity = line.Quantity,
+                    Reference = invoice.InvoiceNumber,
+                    Reason = "Sales invoice issue",
+                    CreatedBy = invoice.CreatedBy
+                });
             }
+
+            await AddInventoryMovementAuditAsync(movements);
         }
 
         private async Task RestoreStockAsync(Invoice creditNote)
         {
+            var movements = new List<StockMovement>();
             foreach (var line in creditNote.Items)
             {
                 var prod = await _context.Products.FindAsync(line.ProductID);
-                if (prod == null) continue;
+                if (prod == null)
+                {
+                    throw new InvalidOperationException($"الصنف #{line.ProductID} غير موجود أثناء إعادة المخزون.");
+                }
 
                 prod.StockQuantity += (int)line.Quantity;
 
@@ -1260,7 +1452,42 @@ namespace EnterpriseERP.API.Controllers
                         QuantityReserved = 0m
                     });
                 }
+
+                movements.Add(new StockMovement
+                {
+                    ProductID = line.ProductID,
+                    MovementType = "StockIn",
+                    DestinationWarehouseID = creditNote.WarehouseID,
+                    Quantity = line.Quantity,
+                    Reference = creditNote.InvoiceNumber,
+                    Reason = "Sales return",
+                    CreatedBy = creditNote.CreatedBy
+                });
             }
+
+            await AddInventoryMovementAuditAsync(movements);
+        }
+
+        private async Task AddInventoryMovementAuditAsync(IReadOnlyCollection<StockMovement> movements)
+        {
+            if (movements.Count == 0)
+            {
+                return;
+            }
+
+            _context.StockMovements.AddRange(movements);
+            await _context.SaveChangesAsync();
+            _context.AuditLogs.AddRange(movements.Select(movement => new AuditLog
+            {
+                Action = movement.MovementType.ToUpperInvariant(),
+                EntityName = "StockMovement",
+                EntityID = movement.StockMovementID.ToString(),
+                Timestamp = movement.CreatedAt,
+                PerformedBy = movement.CreatedBy,
+                Details = $"{movement.Reason}: product #{movement.ProductID}, quantity {movement.Quantity}, " +
+                          $"warehouse #{movement.SourceWarehouseID ?? movement.DestinationWarehouseID}."
+            }));
+            await _context.SaveChangesAsync();
         }
 
         private async Task<string> GenerateUniqueInvoiceNumberAsync(string docType, int? preferredSeq = null)
@@ -1285,7 +1512,11 @@ namespace EnterpriseERP.API.Controllers
             return candidate;
         }
 
-        private static InvoiceCalculationResult CalculateInvoiceTotals(CreateInvoiceDto dto, Dictionary<int, Product> products, string activeRole)
+        private static InvoiceCalculationResult CalculateInvoiceTotals(
+            CreateInvoiceDto dto,
+            Dictionary<int, Product> products,
+            string activeRole,
+            IReadOnlyDictionary<(int ProductID, string PriceTier), decimal>? priceOverrides = null)
         {
             decimal subTotal = 0m;
             decimal totalLineDiscount = 0m;
@@ -1296,12 +1527,21 @@ namespace EnterpriseERP.API.Controllers
             foreach (var itemDto in dto.Items)
             {
                 var prod = products[itemDto.ProductID];
+                decimal? matrixPrice = null;
+                if (priceOverrides != null &&
+                    priceOverrides.TryGetValue(
+                        (itemDto.ProductID, PricingEngine.NormalizePriceTier(itemDto.PriceTierUsed).ToUpperInvariant()),
+                        out var resolvedMatrixPrice))
+                {
+                    matrixPrice = resolvedMatrixPrice;
+                }
                 var priceResolution = PricingEngine.ResolveLinePrice(
                     prod,
                     itemDto.PriceTierUsed,
                     itemDto.UnitPrice,
                     activeRole,
-                    dto.AllowMinPriceOverride);
+                    dto.AllowMinPriceOverride,
+                    matrixPrice);
 
                 if (!priceResolution.IsValid)
                 {

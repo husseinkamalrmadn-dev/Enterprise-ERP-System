@@ -85,6 +85,88 @@
             box-shadow: 0 8px 18px -6px rgba(37, 99, 235, 0.18);
         }
 
+        .erp-input::placeholder { color: #64748b; opacity: 1; }
+        .erp-input:disabled { background-color: #f1f5f9; color: #475569; cursor: not-allowed; }
+        .text-slate-400 { color: #64748b !important; }
+        button[class~="bg-amber-500"],
+        button[class~="bg-amber-600"],
+        button[class~="hover:bg-amber-500"]:hover,
+        button[class~="hover:bg-amber-600"]:hover { color: #1f2937; }
+        .erp-input:focus-visible,
+        button:focus-visible {
+            outline: 2px solid #2563eb;
+            outline-offset: 2px;
+        }
+
+        .erp-panel table,
+        .erp-card table,
+        .no-print table { color: #334155; }
+        .erp-panel th,
+        .erp-card th,
+        .no-print th {
+            background-color: #f1f5f9;
+            color: #334155;
+            border-color: #cbd5e1;
+        }
+        .erp-panel td,
+        .erp-card td,
+        .no-print td { border-color: #e2e8f0; }
+        .erp-panel table tr:hover,
+        .erp-card table tr:hover,
+        .no-print table tr:hover { background-color: #f8fafc; }
+        .erp-panel table button,
+        .erp-card table button,
+        .no-print table button { box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.45); }
+        .erp-panel button:disabled,
+        .erp-card button:disabled,
+        .no-print button:disabled { cursor: not-allowed; }
+
+        .erp-panel [class~="bg-slate-950"],
+        .erp-panel [class~="bg-slate-900"],
+        .erp-panel [class~="bg-slate-800"],
+        .erp-panel [class~="bg-slate-700"],
+        .erp-card [class~="bg-slate-950"],
+        .erp-card [class~="bg-slate-900"],
+        .erp-card [class~="bg-slate-800"],
+        .erp-card [class~="bg-slate-700"],
+        .no-print [class~="bg-slate-950"] { background-color: #f1f5f9 !important; }
+        .erp-panel [class~="hover:bg-slate-900/60"]:hover,
+        .erp-panel [class~="hover:bg-slate-800/60"]:hover,
+        .erp-panel [class~="hover:bg-slate-700"]:hover,
+        .erp-card [class~="hover:bg-slate-900/60"]:hover,
+        .erp-card [class~="hover:bg-slate-800/60"]:hover,
+        .erp-card [class~="hover:bg-slate-700"]:hover { background-color: #e2e8f0 !important; }
+
+        .erp-panel [class~="text-white"]:not(button):not(a),
+        .erp-card [class~="text-white"]:not(button):not(a),
+        .no-print [class~="text-white"]:not(button):not(a) { color: #1e293b !important; }
+        .erp-panel [class~="text-slate-300"],
+        .erp-panel [class~="text-slate-400"],
+        .erp-card [class~="text-slate-300"],
+        .erp-card [class~="text-slate-400"] { color: #475569 !important; }
+        .erp-panel [class~="text-slate-500"],
+        .erp-card [class~="text-slate-500"] { color: #475569 !important; }
+        .erp-panel [class~="text-indigo-400"],
+        .erp-panel [class~="text-blue-400"],
+        .erp-card [class~="text-indigo-400"],
+        .erp-card [class~="text-blue-400"] { color: #1d4ed8 !important; }
+        .erp-panel [class~="text-emerald-400"],
+        .erp-card [class~="text-emerald-400"] { color: #047857 !important; }
+        .erp-panel [class~="text-amber-400"],
+        .erp-card [class~="text-amber-400"] { color: #b45309 !important; }
+        .erp-panel [class~="text-rose-400"],
+        .erp-card [class~="text-rose-400"] { color: #be123c !important; }
+        .no-print [class~="text-emerald-400"] { color: #047857 !important; }
+        .no-print [class~="text-amber-400"] { color: #b45309 !important; }
+        .no-print [class~="text-rose-400"] { color: #be123c !important; }
+        .no-print [class~="text-purple-300"] { color: #7e22ce !important; }
+        .erp-panel [class~="border-slate-800"],
+        .erp-panel [class~="border-slate-700"],
+        .erp-card [class~="border-slate-800"],
+        .erp-card [class~="border-slate-700"],
+        .no-print [class~="border-slate-800"],
+        .no-print [class~="border-slate-700"] { border-color: #94a3b8 !important; }
+
         @media print {
             @page { margin: 10mm; }
             body {
@@ -174,7 +256,7 @@
                     <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم المستخدم (Username)</label>
                     <div class="relative">
                         <i class="fa-solid fa-user absolute right-3.5 top-3 text-slate-400 text-xs"></i>
-                        <input type="text" id="loginUsername" required autocomplete="username" placeholder="admin أو user" class="erp-input w-full rounded-xl pr-9 pl-3 py-2.5 text-sm font-semibold">
+                        <input type="text" id="loginUsername" required autocomplete="username" placeholder="admin أو admin@newtrina.com" class="erp-input w-full rounded-xl pr-9 pl-3 py-2.5 text-sm font-semibold">
                     </div>
                 </div>
                 <div>
@@ -190,10 +272,19 @@
                 </button>
             </form>
 
-            <div class="pt-4 border-t border-slate-100 text-[11px] text-slate-500 space-y-1.5 bg-slate-50 p-3 rounded-xl border">
-                <div class="font-extrabold text-slate-700">حسابات الاختبار الافتراضية:</div>
-                <div class="flex justify-between font-mono"><span>Admin: <strong>admin</strong> / <strong>Admin@123</strong></span><button type="button" onclick="fillDemoLogin('admin','Admin@123')" class="text-blue-600 font-bold hover:underline font-sans">تعبئة</button></div>
-                <div class="flex justify-between font-mono"><span>User: <strong>user</strong> / <strong>User@123</strong></span><button type="button" onclick="fillDemoLogin('user','User@123')" class="text-blue-600 font-bold hover:underline font-sans">تعبئة</button></div>
+            <div class="pt-4 border-t border-slate-100 text-[11px] text-slate-500 space-y-2 bg-slate-50 p-3 rounded-xl border">
+                <div class="font-extrabold text-slate-700">دخول سريع بأدوار جاهزة (Demo):</div>
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" onclick="quickLogin('admin','Admin@123')" class="px-2.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] transition">مدير النظام (Admin)</button>
+                    <button type="button" onclick="quickLogin('accountant','Accountant@123')" class="px-2.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition">محاسب (Accountant)</button>
+                    <button type="button" onclick="quickLogin('sales','Sales@123')" class="px-2.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] transition">مبيعات (Sales)</button>
+                    <button type="button" onclick="quickLogin('warehouse','Warehouse@123')" class="px-2.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] transition">مستودع (Warehouse)</button>
+                    <button type="button" onclick="quickLogin('user','User@123')" class="col-span-2 px-2.5 py-2 rounded-lg bg-slate-600 hover:bg-slate-700 text-white font-bold text-[11px] transition">مستخدم قياسي (User)</button>
+                </div>
+                <div class="text-[10px] text-slate-500 font-mono leading-relaxed">
+                    البريد الإلكتروني مدعوم أيضاً: <strong>admin@newtrina.com</strong> / <strong>Admin@123</strong>
+                </div>
+                <div class="text-[10px] text-slate-400">باقي الحسابات: accountant / sales / warehouse / user — كلمة المرور تتبع نمط <span class="font-mono">Role@123</span></div>
             </div>
         </div>
     </div>
@@ -252,6 +343,14 @@
                     <i class="fa-solid fa-scale-balanced"></i>
                     <span>قيد متزن</span>
                 </button>
+
+                <!-- Global Branch Context Selector -->
+                <div class="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-1.5" title="فلتر الفرع لجميع الفواتير والتقارير">
+                    <i class="fa-solid fa-code-branch text-emerald-700 text-xs"></i>
+                    <select id="globalBranchSelect" onchange="setActiveBranch(this.value)" class="bg-transparent text-xs font-extrabold text-emerald-800 outline-none max-w-[165px] cursor-pointer">
+                        <option value="">كل الفروع</option>
+                    </select>
+                </div>
 
                 <!-- Authenticated User & Role Pill -->
                 <div class="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5">
@@ -363,6 +462,20 @@
                                 <div class="text-[11px] text-slate-500 mt-0.5">الإيرادات، التكاليف، ومجمل وصافي الربح</div>
                             </div>
                         </button>
+                        <button type="button" onclick="navigateFromHub('statements', { statementTab: 'bs' })" class="hub-tile p-4 rounded-xl text-right flex items-start gap-3" data-keywords="الميزانية العمومية balance sheet الأصول الالتزامات حقوق الملكية">
+                            <div class="w-10 h-10 rounded-xl bg-teal-50 text-teal-700 border border-teal-100 flex items-center justify-center shrink-0"><i class="fa-solid fa-building-columns"></i></div>
+                            <div>
+                                <div class="text-sm font-extrabold text-slate-900">الميزانية العمومية</div>
+                                <div class="text-[11px] text-slate-500 mt-0.5">الأصول والالتزامات وحقوق الملكية</div>
+                            </div>
+                        </button>
+                        <button type="button" onclick="navigateFromHub('forecast')" class="hub-tile p-4 rounded-xl text-right flex items-start gap-3" data-keywords="التوقعات المالية forecast revenue expenses cashflow">
+                            <div class="w-10 h-10 rounded-xl bg-violet-50 text-violet-700 border border-violet-100 flex items-center justify-center shrink-0"><i class="fa-solid fa-chart-area"></i></div>
+                            <div>
+                                <div class="text-sm font-extrabold text-slate-900">التوقعات المالية</div>
+                                <div class="text-[11px] text-slate-500 mt-0.5">الإيرادات والمصروفات وصافي الربح المتوقع</div>
+                            </div>
+                        </button>
                     </div>
                 </div>
 
@@ -408,7 +521,7 @@
                     <h3 class="text-xs font-black text-slate-500 uppercase tracking-wide mb-3 flex items-center gap-2">
                         <span class="w-2 h-2 rounded-full bg-purple-600"></span> العملاء والمخزون والمستودعات
                     </h3>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                         <button type="button" onclick="navigateFromHub('customers')" class="hub-tile p-4 rounded-xl text-right flex items-start gap-3" data-keywords="العملاء الائتمان customers credit limit">
                             <div class="w-10 h-10 rounded-xl bg-purple-50 text-purple-700 border border-purple-100 flex items-center justify-center shrink-0"><i class="fa-solid fa-users"></i></div>
                             <div>
@@ -428,6 +541,20 @@
                             <div>
                                 <div class="text-sm font-extrabold text-slate-900">المستودعات ونقاط الصرف</div>
                                 <div class="text-[11px] text-slate-500 mt-0.5">إدارة الفروع والمخازن الرئيسية</div>
+                            </div>
+                        </button>
+                        <button type="button" data-role-allowed="Admin,Warehouse" onclick="navigateFromHub('stock')" class="hub-tile p-4 rounded-xl text-right flex items-start gap-3" data-keywords="حركات المخزون stock movements إدخال صرف تحويل">
+                            <div class="w-10 h-10 rounded-xl bg-cyan-50 text-cyan-700 border border-cyan-100 flex items-center justify-center shrink-0"><i class="fa-solid fa-arrow-right-arrow-left"></i></div>
+                            <div>
+                                <div class="text-sm font-extrabold text-slate-900">حركات المخزون</div>
+                                <div class="text-[11px] text-slate-500 mt-0.5">إدخال وصرف وتحويل بين المستودعات</div>
+                            </div>
+                        </button>
+                        <button type="button" data-role-allowed="Admin,Accountant,Sales" onclick="navigateFromHub('pricing')" class="hub-tile p-4 rounded-xl text-right flex items-start gap-3" data-keywords="مصفوفة الأسعار pricing matrix customer branch tier">
+                            <div class="w-10 h-10 rounded-xl bg-rose-50 text-rose-700 border border-rose-100 flex items-center justify-center shrink-0"><i class="fa-solid fa-tags"></i></div>
+                            <div>
+                                <div class="text-sm font-extrabold text-slate-900">مصفوفة الأسعار</div>
+                                <div class="text-[11px] text-slate-500 mt-0.5">أسعار حسب الصنف والعميل والفرع والدرجة</div>
                             </div>
                         </button>
                     </div>
@@ -753,7 +880,7 @@
         <!-- ========================================== -->
         <!-- 3. CHART OF ACCOUNTS (COA) SECTION -->
         <!-- ========================================== -->
-        <section id="section-coa" class="hidden space-y-6">
+        <section id="section-coa" data-role-allowed="Admin,Accountant" class="hidden space-y-6">
             <header class="erp-panel p-6 rounded-2xl flex flex-col md:flex-row gap-4 justify-between items-start md:items-center">
                 <div>
                     <h2 class="text-xl font-black text-slate-900 flex items-center gap-2.5">
@@ -820,7 +947,7 @@
         <!-- ========================================== -->
         <!-- 4. FINANCIAL STATEMENTS SECTION -->
         <!-- ========================================== -->
-        <section id="section-statements" class="hidden space-y-6">
+        <section id="section-statements" data-role-allowed="Admin,Accountant" class="hidden space-y-6">
             <header class="erp-panel p-6 rounded-2xl flex flex-col md:flex-row gap-4 justify-between items-start md:items-center">
                 <div>
                     <h2 class="text-xl font-black text-slate-900 flex items-center gap-2.5">
@@ -835,6 +962,9 @@
                     <button type="button" id="btnSubTabIs" onclick="setStatementSubTab('is')" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200">
                         <i class="fa-solid fa-chart-line ml-1"></i> قائمة الدخل (Income Statement)
                     </button>
+                    <button type="button" id="btnSubTabBs" onclick="setStatementSubTab('bs')" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200">
+                        <i class="fa-solid fa-building-columns ml-1"></i> الميزانية العمومية (Balance Sheet)
+                    </button>
                 </div>
             </header>
 
@@ -845,7 +975,7 @@
                     <input type="date" id="statementsStartDate" onchange="loadFinancialStatements()" class="erp-input rounded-xl px-3 py-2">
                     <span class="text-slate-500">إلى</span>
                     <input type="date" id="statementsEndDate" onchange="loadFinancialStatements()" class="erp-input rounded-xl px-3 py-2">
-                    <button type="button" onclick="loadFinancialStatements()" class="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl font-bold transition">تحديث التقرير</button>
+                    <button type="button" id="btnRefreshStatements" onclick="loadFinancialStatements()" class="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-3.5 py-2 rounded-xl font-bold transition">تحديث التقرير</button>
                 </div>
                 <div class="flex gap-2">
                     <button type="button" onclick="exportCurrentStatementToCSV()" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-3 py-2 rounded-xl font-bold transition">
@@ -856,6 +986,7 @@
                     </button>
                 </div>
             </div>
+            <div id="statementsStatus" role="status" aria-live="polite" class="hidden text-xs font-bold"></div>
 
             <!-- View 1: Trial Balance -->
             <div id="tbViewContainer" class="space-y-4">
@@ -930,12 +1061,50 @@
                     </div>
                 </div>
             </div>
+
+            <!-- View 3: Balance Sheet -->
+            <div id="bsViewContainer" class="hidden space-y-6">
+                <div class="erp-panel p-4 rounded-xl flex flex-wrap justify-between items-center gap-2 text-xs">
+                    <span class="font-bold text-slate-600">الميزانية العمومية كما في تاريخ: <strong id="bsAsOfLabel" class="font-mono text-slate-900">-</strong></span>
+                    <span id="bsBalanceBadge" class="px-3 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">متزنة</span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div class="erp-card p-5 rounded-2xl border-r-4 border-r-emerald-600">
+                        <p class="text-xs font-bold text-slate-500">إجمالي الأصول (Assets)</p>
+                        <h3 id="bsTotalAssets" class="text-2xl font-black text-emerald-700 mt-2 font-mono">0.00 ج.م</h3>
+                    </div>
+                    <div class="erp-card p-5 rounded-2xl border-r-4 border-r-rose-600">
+                        <p class="text-xs font-bold text-slate-500">إجمالي الالتزامات (Liabilities)</p>
+                        <h3 id="bsTotalLiabilities" class="text-2xl font-black text-rose-700 mt-2 font-mono">0.00 ج.م</h3>
+                    </div>
+                    <div class="erp-card p-5 rounded-2xl border-r-4 border-r-blue-600">
+                        <p class="text-xs font-bold text-slate-500">حقوق الملكية (Equity)</p>
+                        <h3 id="bsTotalEquity" class="text-2xl font-black text-blue-700 mt-2 font-mono">0.00 ج.م</h3>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <div class="erp-panel p-5 rounded-2xl">
+                        <h4 class="text-sm font-extrabold text-emerald-700 mb-3 border-b border-slate-200 pb-2"><i class="fa-solid fa-landmark ml-1"></i> الأصول (Assets)</h4>
+                        <div id="bsAssetsList" class="space-y-1"></div>
+                    </div>
+                    <div class="erp-panel p-5 rounded-2xl">
+                        <h4 class="text-sm font-extrabold text-rose-700 mb-3 border-b border-slate-200 pb-2"><i class="fa-solid fa-file-invoice-dollar ml-1"></i> الالتزامات (Liabilities)</h4>
+                        <div id="bsLiabilitiesList" class="space-y-1"></div>
+                    </div>
+                    <div class="erp-panel p-5 rounded-2xl">
+                        <h4 class="text-sm font-extrabold text-blue-700 mb-3 border-b border-slate-200 pb-2"><i class="fa-solid fa-scale-balanced ml-1"></i> حقوق الملكية (Equity)</h4>
+                        <div id="bsEquityList" class="space-y-1"></div>
+                    </div>
+                </div>
+            </div>
         </section>
 
         <!-- ========================================== -->
         <!-- 5. FINANCE & BALANCED JOURNAL ENTRIES -->
         <!-- ========================================== -->
-        <section id="section-finance" class="hidden space-y-6">
+        <section id="section-finance" data-role-allowed="Admin,Accountant" class="hidden space-y-6">
             <header class="erp-panel p-6 rounded-2xl flex flex-col md:flex-row gap-4 justify-between items-start md:items-center">
                 <div>
                     <h2 class="text-xl font-black text-slate-900 flex items-center gap-2.5">
@@ -984,7 +1153,7 @@
                     </h2>
                     <p class="text-slate-500 text-xs mt-1">تحديد فئات العملاء (VIP / جملة / تجزئة) وضبط الحدود الائتمانية ومتابعة الأرصدة المفتوحة</p>
                 </div>
-                <button type="button" onclick="openCustomerModal()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition">
+                <button type="button" data-role-allowed="Admin,Accountant,Sales" onclick="openCustomerModal()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition">
                     <i class="fa-solid fa-user-plus"></i> إضافة عميل
                 </button>
             </header>
@@ -1011,7 +1180,7 @@
         <!-- ========================================== -->
         <!-- 7. PRODUCTS SECTION -->
         <!-- ========================================== -->
-        <section id="section-products" class="hidden space-y-6">
+        <section id="section-products" data-role-allowed="Admin,Accountant,Sales,Warehouse" class="hidden space-y-6">
             <header class="erp-panel p-6 rounded-2xl flex flex-col md:flex-row gap-4 justify-between items-start md:items-center">
                 <div>
                     <h2 class="text-xl font-black text-slate-900 flex items-center gap-2.5">
@@ -1019,7 +1188,7 @@
                     </h2>
                     <p class="text-slate-500 text-xs mt-1">تتبع مستويات المخزون المتاح، أسعار البيع والتكلفة، ونقاط إعادة الطلب</p>
                 </div>
-                <button type="button" onclick="openProductModal()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition">
+                <button type="button" data-role-allowed="Admin,Warehouse" onclick="openProductModal()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition">
                     <i class="fa-solid fa-plus"></i> إضافة منتج
                 </button>
             </header>
@@ -1047,7 +1216,7 @@
         <!-- ========================================== -->
         <!-- 8. WAREHOUSES SECTION -->
         <!-- ========================================== -->
-        <section id="section-warehouses" class="hidden space-y-6">
+        <section id="section-warehouses" data-role-allowed="Admin,Accountant,Sales,Warehouse" class="hidden space-y-6">
             <header class="erp-panel p-6 rounded-2xl flex flex-col md:flex-row gap-4 justify-between items-start md:items-center">
                 <div>
                     <h2 class="text-xl font-black text-slate-900 flex items-center gap-2.5">
@@ -1055,7 +1224,7 @@
                     </h2>
                     <p class="text-slate-500 text-xs mt-1">إدارة المخازن الرئيسية والفرعية ومواقع الصرف والتوريد</p>
                 </div>
-                <button type="button" onclick="openWarehouseModal()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition">
+                <button type="button" data-role-allowed="Admin,Warehouse" onclick="openWarehouseModal()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition">
                     <i class="fa-solid fa-plus"></i> إضافة مستودع
                 </button>
             </header>
@@ -1066,6 +1235,7 @@
                             <th class="p-4">#</th>
                             <th class="p-4">اسم المستودع</th>
                             <th class="p-4">الموقع / العنوان</th>
+                            <th class="p-4">الفرع</th>
                             <th class="p-4 text-center">الإجراءات</th>
                         </tr>
                     </thead>
@@ -1074,10 +1244,151 @@
             </div>
         </section>
 
+        <section id="section-stock" data-role-allowed="Admin,Warehouse" class="hidden space-y-6">
+            <header class="erp-panel p-6 rounded-2xl flex flex-col md:flex-row gap-4 justify-between items-start md:items-center">
+                <div>
+                    <h2 class="text-xl font-black text-slate-900 flex items-center gap-2.5"><i class="fa-solid fa-arrow-right-arrow-left text-cyan-700"></i> حركات المخزون</h2>
+                    <p class="text-slate-500 text-xs mt-1">إدخال وصرف وتحويل آمن بين المستودعات. تُرفض الحركات التي تتجاوز الرصيد المتاح.</p>
+                </div>
+                <button type="button" onclick="loadStockModule()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold">تحديث البيانات</button>
+            </header>
+            <div id="stockStatus" role="status" aria-live="polite" class="hidden text-xs font-bold"></div>
+            <form onsubmit="handleStockMovementSubmit(event)" class="erp-panel p-5 rounded-2xl space-y-4">
+                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+                    <label class="text-xs font-bold text-slate-600">نوع الحركة *
+                        <select id="stockMovementType" onchange="updateStockMovementFields()" required class="erp-input mt-1 w-full rounded-xl p-2.5">
+                            <option value="StockIn">إدخال مخزون</option>
+                            <option value="StockOut">صرف مخزون</option>
+                            <option value="Transfer">تحويل بين مستودعين</option>
+                        </select>
+                    </label>
+                    <label class="text-xs font-bold text-slate-600">الصنف *
+                        <select id="stockProductId" required class="erp-input mt-1 w-full rounded-xl p-2.5"><option value="">جارٍ تحميل الأصناف...</option></select>
+                    </label>
+                    <div id="stockSourceWarehouseWrap" class="hidden">
+                        <label class="text-xs font-bold text-slate-600">مستودع المصدر *
+                            <select id="stockSourceWarehouse" class="erp-input mt-1 w-full rounded-xl p-2.5"><option value="">اختر المستودع</option></select>
+                        </label>
+                    </div>
+                    <div id="stockDestinationWarehouseWrap">
+                        <label class="text-xs font-bold text-slate-600">مستودع الوجهة *
+                            <select id="stockDestinationWarehouse" class="erp-input mt-1 w-full rounded-xl p-2.5"><option value="">اختر المستودع</option></select>
+                        </label>
+                    </div>
+                    <label class="text-xs font-bold text-slate-600">الكمية (عدد صحيح) *
+                        <input type="number" id="stockMovementQuantity" required min="1" step="1" inputmode="numeric" class="erp-input mt-1 w-full rounded-xl p-2.5">
+                    </label>
+                    <label class="text-xs font-bold text-slate-600">رقم المرجع
+                        <input type="text" id="stockMovementReference" maxlength="100" class="erp-input mt-1 w-full rounded-xl p-2.5">
+                    </label>
+                    <label class="text-xs font-bold text-slate-600 md:col-span-2">سبب الحركة / ملاحظة
+                        <input type="text" id="stockMovementReason" maxlength="500" class="erp-input mt-1 w-full rounded-xl p-2.5">
+                    </label>
+                </div>
+                <div class="flex justify-end">
+                    <button type="submit" class="bg-cyan-700 hover:bg-cyan-800 text-white px-5 py-2.5 rounded-xl text-xs font-bold">تسجيل الحركة</button>
+                </div>
+            </form>
+            <div class="erp-panel rounded-2xl overflow-x-auto">
+                <div class="p-4 border-b border-slate-200 font-extrabold text-sm text-slate-800">آخر 100 حركة بحسب الفرع المحدد</div>
+                <table class="w-full text-right border-collapse text-xs min-w-[850px]">
+                    <thead><tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold">
+                        <th class="p-3">رقم الحركة</th><th class="p-3">الصنف</th><th class="p-3">النوع</th><th class="p-3">المصدر</th><th class="p-3">الوجهة</th><th class="p-3">الكمية</th><th class="p-3">المرجع</th><th class="p-3">التاريخ</th>
+                    </tr></thead>
+                    <tbody id="stockMovementsTableBody" class="text-slate-700"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section id="section-pricing" data-role-allowed="Admin,Accountant,Sales" class="hidden space-y-6">
+            <header class="erp-panel p-6 rounded-2xl flex flex-col md:flex-row gap-4 justify-between items-start md:items-center">
+                <div>
+                    <h2 class="text-xl font-black text-slate-900 flex items-center gap-2.5"><i class="fa-solid fa-tags text-rose-700"></i> مصفوفة الأسعار</h2>
+                    <p class="text-slate-500 text-xs mt-1">أسعار متعددة لكل صنف حسب الدرجة والعميل والفرع. التعديل والإضافة والحذف لمدير النظام فقط.</p>
+                </div>
+                <button type="button" onclick="loadPricingMatrix()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold">تحديث الأسعار</button>
+            </header>
+            <div id="pricingStatus" role="status" aria-live="polite" class="hidden text-xs font-bold"></div>
+            <div class="erp-panel p-4 rounded-2xl flex flex-wrap items-end gap-3">
+                <label class="text-xs font-bold text-slate-600">عرض الأسعار حسب الفرع
+                    <select id="pricingFilterBranchId" onchange="renderPricingMatrix()" class="erp-input mt-1 rounded-xl p-2.5 min-w-56"><option value="">كل النطاقات المصرح بها</option></select>
+                </label>
+                <span class="text-[11px] text-slate-500">عند اختيار فرع، تظهر الأسعار العامة وأسعار ذلك الفرع. تعرض خيارات الفرع فقط الفروع المصرح بها.</span>
+            </div>
+            <form data-role-allowed="Admin" onsubmit="handleProductPriceSubmit(event)" class="erp-panel p-5 rounded-2xl space-y-4">
+                <input type="hidden" id="priceId">
+                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+                    <label class="text-xs font-bold text-slate-600">الصنف *
+                        <select id="priceProductId" required class="erp-input mt-1 w-full rounded-xl p-2.5"><option value="">اختر الصنف</option></select>
+                    </label>
+                    <label class="text-xs font-bold text-slate-600">درجة السعر *
+                        <select id="priceTier" required class="erp-input mt-1 w-full rounded-xl p-2.5">
+                            <option value="Retail">تجزئة (Retail)</option><option value="Wholesale">جملة (Wholesale)</option><option value="Special">خاص (Special)</option><option value="Custom">مخصص (Custom)</option>
+                        </select>
+                    </label>
+                    <label class="text-xs font-bold text-slate-600">العميل
+                        <select id="priceCustomerId" class="erp-input mt-1 w-full rounded-xl p-2.5"><option value="">سعر عام</option></select>
+                    </label>
+                    <label class="text-xs font-bold text-slate-600">الفرع
+                        <select id="priceBranchId" class="erp-input mt-1 w-full rounded-xl p-2.5"><option value="">جميع الفروع المصرح بها</option></select>
+                    </label>
+                    <label class="text-xs font-bold text-slate-600">العملة *
+                        <select id="priceCurrency" required class="erp-input mt-1 w-full rounded-xl p-2.5"><option value="KWD">KWD</option><option value="SAR">SAR</option><option value="EGP">EGP</option><option value="USD">USD</option></select>
+                    </label>
+                    <label class="text-xs font-bold text-slate-600">سعر الوحدة *
+                        <input type="number" id="priceUnitPrice" required min="0" step="0.001" inputmode="decimal" class="erp-input mt-1 w-full rounded-xl p-2.5">
+                    </label>
+                    <label class="flex items-center gap-2 text-xs font-bold text-slate-600 mt-5">
+                        <input type="checkbox" id="priceIsActive" checked class="accent-blue-600"> سعر نشط
+                    </label>
+                </div>
+                <div class="flex justify-end"><button type="submit" id="btnSaveProductPrice" class="bg-rose-700 hover:bg-rose-800 text-white px-5 py-2.5 rounded-xl text-xs font-bold">إضافة السعر</button></div>
+            </form>
+            <div class="erp-panel rounded-2xl overflow-x-auto">
+                <table class="w-full text-right border-collapse text-xs min-w-[800px]">
+                    <thead><tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold">
+                        <th class="p-3">الصنف</th><th class="p-3">الدرجة</th><th class="p-3">العميل</th><th class="p-3">الفرع</th><th class="p-3">سعر الوحدة</th><th class="p-3">العملة</th><th class="p-3">الحالة</th><th class="p-3 text-center">الإجراءات</th>
+                    </tr></thead>
+                    <tbody id="pricingMatrixTableBody" class="text-slate-700"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section id="section-forecast" data-role-allowed="Admin,Accountant" class="hidden space-y-6">
+            <header class="erp-panel p-6 rounded-2xl flex flex-col md:flex-row gap-4 justify-between items-start md:items-center">
+                <div>
+                    <h2 class="text-xl font-black text-slate-900 flex items-center gap-2.5"><i class="fa-solid fa-chart-area text-violet-700"></i> التوقعات المالية</h2>
+                    <p class="text-slate-500 text-xs mt-1">توقعات شهرية للإيرادات والمصروفات وصافي الربح مستندة إلى القيود المرحلة، مع تطبيق نطاق الفرع المحدد.</p>
+                </div>
+            </header>
+            <div class="erp-panel p-4 rounded-2xl flex flex-wrap items-end gap-3">
+                <label class="text-xs font-bold text-slate-600">الأشهر التاريخية (1–36)
+                    <input type="number" id="forecastHistoryMonths" min="1" max="36" step="1" value="12" class="erp-input mt-1 rounded-xl p-2.5 w-36">
+                </label>
+                <label class="text-xs font-bold text-slate-600">أشهر التوقع (1–12)
+                    <input type="number" id="forecastMonths" min="1" max="12" step="1" value="3" class="erp-input mt-1 rounded-xl p-2.5 w-36">
+                </label>
+                <button type="button" id="btnLoadForecast" onclick="loadFinanceForecast()" class="bg-violet-700 hover:bg-violet-800 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl text-xs font-bold">حساب التوقعات</button>
+                <span class="text-xs text-slate-500">طريقة التوقع: <strong id="forecastMethod" class="text-slate-700">—</strong></span>
+            </div>
+            <div id="forecastStatus" role="status" aria-live="polite" class="hidden text-xs font-bold"></div>
+            <div class="erp-panel p-4 rounded-2xl">
+                <div class="h-[320px]"><canvas id="financeForecastChart" aria-label="مخطط الإيرادات والمصروفات الفعلية والمتوقعة"></canvas></div>
+            </div>
+            <div class="erp-panel rounded-2xl overflow-x-auto">
+                <table class="w-full text-right border-collapse text-xs min-w-[650px]">
+                    <thead><tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold">
+                        <th class="p-3">الشهر</th><th class="p-3">التصنيف</th><th class="p-3">الإيرادات</th><th class="p-3">المصروفات</th><th class="p-3">صافي الربح</th>
+                    </tr></thead>
+                    <tbody id="forecastTableBody" class="text-slate-700"><tr><td colspan="5" class="p-6 text-center text-slate-500">اختر الفترة ثم احسب التوقعات.</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+
         <!-- ========================================== -->
         <!-- 9. COST CENTERS SECTION -->
         <!-- ========================================== -->
-        <section id="section-costcenters" class="hidden space-y-6">
+        <section id="section-costcenters" data-role-allowed="Admin,Accountant" class="hidden space-y-6">
             <header class="erp-panel p-6 rounded-2xl flex flex-col md:flex-row gap-4 justify-between items-start md:items-center">
                 <div>
                     <h2 class="text-xl font-black text-slate-900 flex items-center gap-2.5">
@@ -1108,7 +1419,7 @@
         <!-- ========================================== -->
         <!-- 10. AUDIT LOGS SECTION -->
         <!-- ========================================== -->
-        <section id="section-audit" class="hidden space-y-6">
+        <section id="section-audit" data-role-allowed="Admin,Accountant" class="hidden space-y-6">
             <header class="erp-panel p-6 rounded-2xl flex flex-col md:flex-row gap-4 justify-between items-start md:items-center">
                 <div>
                     <h2 class="text-xl font-black text-slate-900 flex items-center gap-2.5">
@@ -1174,7 +1485,7 @@
         <!-- ========================================== -->
         <!-- 11. SYSTEM SETTINGS SECTION -->
         <!-- ========================================== -->
-        <section id="section-settings" class="hidden space-y-6">
+        <section id="section-settings" data-role-allowed="Admin" class="hidden space-y-6">
             <header class="erp-panel p-6 rounded-2xl">
                 <h2 class="text-xl font-black text-slate-900 flex items-center gap-2.5">
                     <i class="fa-solid fa-gears text-slate-700"></i> إعدادات المنشأة والهوية الضريبية
@@ -1246,6 +1557,7 @@
                         <tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold">
                             <th class="p-4">#</th>
                             <th class="p-4">اسم المستخدم</th>
+                            <th class="p-4">البريد الإلكتروني</th>
                             <th class="p-4">الاسم الكامل</th>
                             <th class="p-4">الصلاحية (Role)</th>
                             <th class="p-4">الحالة</th>
@@ -1785,6 +2097,10 @@
                     <label class="block text-xs font-bold text-slate-600 mb-1">الاسم الكامل *</label>
                     <input type="text" id="uFullName" required class="erp-input w-full rounded-xl p-2 text-xs">
                 </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">البريد الإلكتروني (للدخول بالبريد)</label>
+                    <input type="email" id="uEmail" class="erp-input w-full rounded-xl p-2 text-xs font-mono" placeholder="user@newtrina.com">
+                </div>
                 <div class="grid grid-cols-2 gap-3">
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">الصلاحية (Role)</label>
@@ -1874,6 +2190,11 @@
                     <label class="block text-xs font-bold text-slate-600 mb-1">الموقع / العنوان</label>
                     <input type="text" id="whLocation" class="erp-input w-full rounded-xl p-2 text-xs">
                 </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">الفرع التابع له المستودع *</label>
+                    <select id="whBranchId" class="erp-input w-full rounded-xl p-2 text-xs"></select>
+                    <p class="text-[10px] text-slate-500 mt-1">ربط المستودع بفرع مطلوب للمستخدمين غير الإداريين، ولتنفيذ حركات مخزون فرعية.</p>
+                </div>
                 <div class="flex justify-end gap-3 pt-3 border-t border-slate-200">
                     <button type="button" onclick="closeModal('warehouseModal')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold">إلغاء</button>
                     <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold">حفظ المستودع</button>
@@ -1909,47 +2230,5 @@
 
     <!-- Application Script Logic -->
     <script src="app.js"></script>
-    <script>
-        // Session Persistence Logic
-        document.addEventListener('DOMContentLoaded', () => {
-            const savedRole = localStorage.getItem('ERP_USER_ROLE');
-            if (savedRole) {
-                // User is logged in
-                document.getElementById('loginScreenOverlay').classList.add('hidden');
-                document.getElementById('erpAppShell').classList.remove('hidden');
-                // Assuming setAppRole is defined in app.js and handles UI updates
-                if (typeof setAppRole === 'function') setAppRole(savedRole);
-            }
-        });
-
-        // Override or wrap existing functions to handle UI transitions
-        const originalHandleLoginSubmit = window.handleLoginSubmit;
-        window.handleLoginSubmit = async function(event) {
-            // Assuming original function handles the API call
-            await originalHandleLoginSubmit(event);
-            
-            // If login successful (check if role is now set)
-            if (localStorage.getItem('ERP_USER_ROLE')) {
-                document.getElementById('loginScreenOverlay').classList.add('hidden');
-                document.getElementById('erpAppShell').classList.remove('hidden');
-            }
-        };
-
-        const originalSetAppRole = window.setAppRole;
-        window.setAppRole = function(role) {
-            originalSetAppRole(role);
-            localStorage.setItem('ERP_USER_ROLE', role);
-            document.getElementById('loginScreenOverlay').classList.add('hidden');
-            document.getElementById('erpAppShell').classList.remove('hidden');
-        };
-
-        const originalLogoutUser = window.logoutUser;
-        window.logoutUser = function() {
-            originalLogoutUser();
-            localStorage.removeItem('ERP_USER_ROLE');
-            document.getElementById('loginScreenOverlay').classList.remove('hidden');
-            document.getElementById('erpAppShell').classList.add('hidden');
-        };
-    </script>
 </body>
 </html>

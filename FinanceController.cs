@@ -8,28 +8,42 @@ namespace EnterpriseERP.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Sales, ErpRoles.Warehouse, ErpRoles.User)]
     public class FinanceController : ControllerBase
     {
         private readonly AppDbContext _context;
         private readonly IAccountingService _accountingService;
+        private readonly BranchAccessService _branchAccess;
 
-        public FinanceController(AppDbContext context, IAccountingService accountingService)
+        public FinanceController(AppDbContext context, IAccountingService accountingService, BranchAccessService branchAccess)
         {
             _context = context;
             _accountingService = accountingService;
+            _branchAccess = branchAccess;
         }
 
         // 1. GET: api/Finance/Summary
         [HttpGet("Summary")]
+        [RequireRole(ErpRoles.Admin)]
         public async Task<ActionResult<FinanceSummaryDto>> GetFinanceSummary(
             [FromQuery] DateTime? startDate = null,
-            [FromQuery] DateTime? endDate = null)
+            [FromQuery] DateTime? endDate = null,
+            [FromQuery] int? branchId = null)
         {
+            var effectiveBranchId = ErpBranch.ResolveBranchId(HttpContext, branchId);
+
             // Date bounds
             var salesQuery = _context.SalesOrders.AsNoTracking().Where(s => s.Status != "Cancelled");
             var purchaseQuery = _context.PurchaseOrders.AsNoTracking().Where(p => p.Status != "Cancelled");
             var journalQuery = _context.JournalEntries.AsNoTracking().AsQueryable();
             var payrollQuery = _context.Payroll.AsNoTracking().Where(p => p.Status == "Paid");
+
+            if (effectiveBranchId.HasValue)
+            {
+                salesQuery = salesQuery.Where(s => s.BranchID == effectiveBranchId.Value);
+                purchaseQuery = purchaseQuery.Where(p => p.BranchID == effectiveBranchId.Value);
+                journalQuery = journalQuery.Where(j => j.BranchID == effectiveBranchId.Value);
+            }
 
             if (startDate.HasValue)
             {
@@ -79,20 +93,36 @@ namespace EnterpriseERP.API.Controllers
                 var monthEnd = monthStart.AddMonths(1).AddTicks(-1);
                 var monthLabel = monthStart.ToString("MMM yyyy", new CultureInfo("ar-EG"));
 
-                var mSales = await _context.SalesOrders
-                    .Where(s => s.Status != "Cancelled" && s.OrderDate >= monthStart && s.OrderDate <= monthEnd)
-                    .SumAsync(s => (decimal?)s.TotalAmount) ?? 0m;
-                var mIncome = await _context.JournalEntries
-                    .Where(j => j.Type == "Income" && j.TransactionDate >= monthStart && j.TransactionDate <= monthEnd)
-                    .SumAsync(j => (decimal?)j.Amount) ?? 0m;
+                var monthlySalesQuery = _context.SalesOrders
+                    .Where(s => s.Status != "Cancelled" && s.OrderDate >= monthStart && s.OrderDate <= monthEnd);
+                if (effectiveBranchId.HasValue)
+                {
+                    monthlySalesQuery = monthlySalesQuery.Where(s => s.BranchID == effectiveBranchId.Value);
+                }
+                var mSales = await monthlySalesQuery.SumAsync(s => (decimal?)s.TotalAmount) ?? 0m;
+                var mIncomeQuery = _context.JournalEntries
+                    .Where(j => j.Type == "Income" && j.TransactionDate >= monthStart && j.TransactionDate <= monthEnd);
+                if (effectiveBranchId.HasValue)
+                {
+                    mIncomeQuery = mIncomeQuery.Where(j => j.BranchID == effectiveBranchId.Value);
+                }
+                var mIncome = await mIncomeQuery.SumAsync(j => (decimal?)j.Amount) ?? 0m;
 
-                var mPurchases = await _context.PurchaseOrders
-                    .Where(p => p.Status != "Cancelled" && p.OrderDate >= monthStart && p.OrderDate <= monthEnd)
-                    .SumAsync(p => (decimal?)p.TotalAmount) ?? 0m;
+                var monthlyPurchasesQuery = _context.PurchaseOrders
+                    .Where(p => p.Status != "Cancelled" && p.OrderDate >= monthStart && p.OrderDate <= monthEnd);
+                if (effectiveBranchId.HasValue)
+                {
+                    monthlyPurchasesQuery = monthlyPurchasesQuery.Where(p => p.BranchID == effectiveBranchId.Value);
+                }
+                var mPurchases = await monthlyPurchasesQuery.SumAsync(p => (decimal?)p.TotalAmount) ?? 0m;
 
-                var mExpenses = await _context.JournalEntries
-                    .Where(j => j.Type == "Expense" && (j.ReferenceNumber == null || !j.ReferenceNumber.StartsWith("PAY-")) && j.TransactionDate >= monthStart && j.TransactionDate <= monthEnd)
-                    .SumAsync(j => (decimal?)j.Amount) ?? 0m;
+                var mExpensesQuery = _context.JournalEntries
+                    .Where(j => j.Type == "Expense" && (j.ReferenceNumber == null || !j.ReferenceNumber.StartsWith("PAY-")) && j.TransactionDate >= monthStart && j.TransactionDate <= monthEnd);
+                if (effectiveBranchId.HasValue)
+                {
+                    mExpensesQuery = mExpensesQuery.Where(j => j.BranchID == effectiveBranchId.Value);
+                }
+                var mExpenses = await mExpensesQuery.SumAsync(j => (decimal?)j.Amount) ?? 0m;
                 var mPayroll = await _context.Payroll
                     .Where(p => p.Status == "Paid" && p.PaymentDate >= monthStart && p.PaymentDate <= monthEnd)
                     .SumAsync(p => (decimal?)p.NetSalary) ?? 0m;
@@ -112,14 +142,19 @@ namespace EnterpriseERP.API.Controllers
             }
 
             // Recent 10 Journal Entries
-            var recentEntries = await _context.JournalEntries
-                .AsNoTracking()
+            var recentQuery = _context.JournalEntries.AsNoTracking().AsQueryable();
+            if (effectiveBranchId.HasValue)
+            {
+                recentQuery = recentQuery.Where(j => j.BranchID == effectiveBranchId.Value);
+            }
+            var recentEntries = await recentQuery
                 .OrderByDescending(j => j.TransactionDate)
                 .Take(10)
                 .ToListAsync();
 
             return new FinanceSummaryDto
             {
+                BranchID = effectiveBranchId,
                 TotalSalesRevenue = totalSalesRevenue,
                 TotalPurchaseCosts = totalPurchaseCosts,
                 GeneralExpenses = totalExpenses,
@@ -132,14 +167,27 @@ namespace EnterpriseERP.API.Controllers
 
         // 2. GET: api/Finance/Entries - Query Journal Entries with filters
         [HttpGet("Entries")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
         public async Task<ActionResult<IEnumerable<JournalEntry>>> GetJournalEntries(
             [FromQuery] DateTime? startDate = null,
             [FromQuery] DateTime? endDate = null,
             [FromQuery] string? type = null,
             [FromQuery] string? status = null,
             [FromQuery] bool? isPosted = null,
-            [FromQuery] string? search = null)
+            [FromQuery] string? search = null,
+            [FromQuery] int? branchId = null)
         {
+            var effectiveBranchId = ErpBranch.ResolveBranchId(HttpContext, branchId);
+            var isAdmin = ErpRoles.ResolveRole(HttpContext) == ErpRoles.Admin;
+            if (effectiveBranchId.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, effectiveBranchId.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بالوصول إلى بيانات هذا الفرع." });
+            }
+            var accessibleBranchIds = isAdmin
+                ? null
+                : await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
+
             var query = _context.JournalEntries
                 .AsNoTracking()
                 .Include(j => j.Lines)
@@ -147,6 +195,15 @@ namespace EnterpriseERP.API.Controllers
                 .Include(j => j.Lines)
                     .ThenInclude(l => l.CostCenter)
                 .AsQueryable();
+
+            if (effectiveBranchId.HasValue)
+            {
+                query = query.Where(j => j.BranchID == effectiveBranchId.Value);
+            }
+            else if (accessibleBranchIds != null)
+            {
+                query = query.Where(j => j.BranchID.HasValue && accessibleBranchIds.Contains(j.BranchID.Value));
+            }
 
             if (startDate.HasValue)
             {
@@ -191,6 +248,7 @@ namespace EnterpriseERP.API.Controllers
 
         // 3. GET: api/Finance/Entries/5
         [HttpGet("Entries/{id:int}")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
         public async Task<ActionResult<JournalEntry>> GetJournalEntry(int id)
         {
             if (id <= 0)
@@ -210,6 +268,15 @@ namespace EnterpriseERP.API.Controllers
             {
                 return NotFound(new { message = $"القيد المالي #{id} غير موجود." });
             }
+            if (entry.BranchID.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, entry.BranchID.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بالوصول إلى بيانات هذا الفرع." });
+            }
+            if (!entry.BranchID.HasValue && ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بالوصول إلى قيد غير مرتبط بفرع." });
+            }
 
             return Ok(entry);
         }
@@ -227,12 +294,22 @@ namespace EnterpriseERP.API.Controllers
             try
             {
                 var entry = MapVoucherDto(dto);
+                var (branchId, allowed, branchSelectionRequired) = await ResolveWriteBranchAsync(dto.BranchID);
+                if (!allowed)
+                {
+                    return branchSelectionRequired
+                        ? BadRequest(new { message = "يرجى اختيار الفرع قبل ترحيل القيد." })
+                        : StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بإنشاء قيود لهذا الفرع." });
+                }
+                entry.BranchID = branchId;
+                var actor = ErpRoles.ResolveActorName(HttpContext);
+                entry.CreatedBy = actor;
                 if (string.IsNullOrWhiteSpace(entry.Description))
                 {
                     return BadRequest(new { message = "بيان القيد المالي مطلوب إجبارياً." });
                 }
 
-                var posted = await _accountingService.PostJournalVoucherAsync(entry, entry.CreatedBy ?? "System Admin");
+                var posted = await _accountingService.PostJournalVoucherAsync(entry, actor);
                 return CreatedAtAction(nameof(GetJournalEntry), new { id = posted.EntryID }, posted);
             }
             catch (InvalidOperationException ex)
@@ -259,6 +336,15 @@ namespace EnterpriseERP.API.Controllers
             {
                 return NotFound(new { message = $"القيد المالي #{id} غير موجود." });
             }
+            if (existing.BranchID.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, existing.BranchID.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بتعديل بيانات هذا الفرع." });
+            }
+            if (!existing.BranchID.HasValue && ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بتعديل قيد غير مرتبط بفرع." });
+            }
 
             if (existing.IsPosted && existing.Lines.Any())
             {
@@ -271,6 +357,12 @@ namespace EnterpriseERP.API.Controllers
             }
 
             entry.EntryID = id;
+            if (entry.BranchID.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, entry.BranchID.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بنقل القيد إلى هذا الفرع." });
+            }
+            entry.BranchID ??= existing.BranchID;
             if (entry.TransactionDate == default)
             {
                 entry.TransactionDate = existing.TransactionDate;
@@ -308,6 +400,15 @@ namespace EnterpriseERP.API.Controllers
             {
                 return NotFound(new { message = $"القيد المالي #{id} غير موجود." });
             }
+            if (entry.BranchID.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, entry.BranchID.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بحذف بيانات هذا الفرع." });
+            }
+            if (!entry.BranchID.HasValue && ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بحذف قيد غير مرتبط بفرع." });
+            }
 
             if (entry.IsPosted && entry.Lines.Any())
             {
@@ -333,9 +434,19 @@ namespace EnterpriseERP.API.Controllers
         [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
         public async Task<ActionResult<TrialBalanceReportDto>> GetTrialBalance(
             [FromQuery] DateTime? startDate = null,
-            [FromQuery] DateTime? endDate = null)
+            [FromQuery] DateTime? endDate = null,
+            [FromQuery] int? branchId = null)
         {
-            var report = await _accountingService.GetTrialBalanceAsync(startDate, endDate);
+            var effectiveBranchId = ErpBranch.ResolveBranchId(HttpContext, branchId);
+            if (effectiveBranchId.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, effectiveBranchId.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بالوصول إلى بيانات هذا الفرع." });
+            }
+            var accessibleBranchIds = ErpRoles.ResolveRole(HttpContext) == ErpRoles.Admin
+                ? null
+                : await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
+            var report = await _accountingService.GetTrialBalanceAsync(startDate, endDate, effectiveBranchId, accessibleBranchIds);
             return Ok(report);
         }
 
@@ -344,10 +455,157 @@ namespace EnterpriseERP.API.Controllers
         [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
         public async Task<ActionResult<IncomeStatementReportDto>> GetIncomeStatement(
             [FromQuery] DateTime? startDate = null,
-            [FromQuery] DateTime? endDate = null)
+            [FromQuery] DateTime? endDate = null,
+            [FromQuery] int? branchId = null)
         {
-            var report = await _accountingService.GetIncomeStatementAsync(startDate, endDate);
+            var effectiveBranchId = ErpBranch.ResolveBranchId(HttpContext, branchId);
+            if (effectiveBranchId.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, effectiveBranchId.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بالوصول إلى بيانات هذا الفرع." });
+            }
+            var accessibleBranchIds = ErpRoles.ResolveRole(HttpContext) == ErpRoles.Admin
+                ? null
+                : await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
+            var report = await _accountingService.GetIncomeStatementAsync(startDate, endDate, effectiveBranchId, accessibleBranchIds);
             return Ok(report);
+        }
+
+        // 8.1 GET: api/Finance/BalanceSheet - الميزانية العمومية
+        [HttpGet("BalanceSheet")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
+        public async Task<ActionResult<BalanceSheetReportDto>> GetBalanceSheet(
+            [FromQuery] DateTime? asOfDate = null,
+            [FromQuery] int? branchId = null)
+        {
+            var effectiveBranchId = ErpBranch.ResolveBranchId(HttpContext, branchId);
+            if (effectiveBranchId.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, effectiveBranchId.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بالوصول إلى بيانات هذا الفرع." });
+            }
+            var accessibleBranchIds = ErpRoles.ResolveRole(HttpContext) == ErpRoles.Admin
+                ? null
+                : await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
+            var report = await _accountingService.GetBalanceSheetAsync(asOfDate, effectiveBranchId, accessibleBranchIds);
+            return Ok(report);
+        }
+
+        [HttpGet("Forecast")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
+        public async Task<ActionResult<FinanceForecastDto>> GetFinanceForecast(
+            [FromQuery] int historyMonths = 12,
+            [FromQuery] int forecastMonths = 3,
+            [FromQuery] int? branchId = null)
+        {
+            if (historyMonths < 1 || historyMonths > 36 ||
+                forecastMonths < 1 || forecastMonths > 12)
+            {
+                return BadRequest(new { message = "الفترة التاريخية يجب أن تكون من 1 إلى 36 شهراً والتوقع من 1 إلى 12 شهراً." });
+            }
+
+            var effectiveBranchId = ErpBranch.ResolveBranchId(HttpContext, branchId);
+            if (effectiveBranchId.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, effectiveBranchId.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بعرض توقعات هذا الفرع." });
+            }
+
+            var accessibleBranchIds = ErpRoles.ResolveRole(HttpContext) == ErpRoles.Admin
+                ? null
+                : await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
+            var historyEnd = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+            var historyStart = historyEnd.AddMonths(-historyMonths);
+            var linesQuery = _context.JournalEntryLines
+                .AsNoTracking()
+                .Where(line => line.JournalEntry != null &&
+                               line.Account != null &&
+                               (line.JournalEntry.IsPosted ||
+                                line.JournalEntry.Status == "Posted" ||
+                                line.JournalEntry.Status == "Reversed") &&
+                               line.JournalEntry.TransactionDate >= historyStart &&
+                               line.JournalEntry.TransactionDate < historyEnd);
+
+            if (effectiveBranchId.HasValue)
+            {
+                linesQuery = linesQuery.Where(line => line.JournalEntry!.BranchID == effectiveBranchId.Value);
+            }
+            else if (accessibleBranchIds != null)
+            {
+                linesQuery = linesQuery.Where(line => line.JournalEntry!.BranchID.HasValue &&
+                    accessibleBranchIds.Contains(line.JournalEntry.BranchID.Value));
+            }
+
+            var monthlyTotals = await linesQuery
+                .GroupBy(line => new
+                {
+                    Year = line.JournalEntry!.TransactionDate.Year,
+                    Month = line.JournalEntry.TransactionDate.Month,
+                    AccountType = line.Account!.AccountType
+                })
+                .Select(group => new
+                {
+                    group.Key.Year,
+                    group.Key.Month,
+                    group.Key.AccountType,
+                    Debit = group.Sum(line => line.Debit),
+                    Credit = group.Sum(line => line.Credit)
+                })
+                .ToListAsync();
+
+            var historical = Enumerable.Range(0, historyMonths)
+                .Select(offset => historyStart.AddMonths(offset))
+                .Select(month =>
+                {
+                    var monthTotals = monthlyTotals.Where(total =>
+                        total.Year == month.Year && total.Month == month.Month);
+                    var revenue = monthTotals
+                        .Where(total => total.AccountType == "Revenue")
+                        .Sum(total => total.Credit - total.Debit);
+                    var expenses = monthTotals
+                        .Where(total => total.AccountType == "Expense")
+                        .Sum(total => total.Debit - total.Credit);
+                    return new FinanceForecastMonthDto
+                    {
+                        Month = month.ToString("yyyy-MM"),
+                        Revenue = Math.Round(revenue, 2, MidpointRounding.AwayFromZero),
+                        Expenses = Math.Round(expenses, 2, MidpointRounding.AwayFromZero),
+                        NetProfit = Math.Round(revenue - expenses, 2, MidpointRounding.AwayFromZero)
+                    };
+                })
+                .ToList();
+
+            var observedMonths = historical.Count(month => month.Revenue != 0m || month.Expenses != 0m);
+            var useTrend = observedMonths >= 3 && historyMonths >= 3;
+            var forecasts = new List<FinanceForecastMonthDto>();
+            for (var index = 0; index < forecastMonths; index++)
+            {
+                var forecastDate = historyEnd.AddMonths(index);
+                var revenue = ForecastValue(historical.Select(month => month.Revenue).ToArray(), index, useTrend);
+                var expenses = ForecastValue(historical.Select(month => month.Expenses).ToArray(), index, useTrend);
+                var projectedRevenue = Math.Round(Math.Max(0m, revenue), 2, MidpointRounding.AwayFromZero);
+                var projectedExpenses = Math.Round(Math.Max(0m, expenses), 2, MidpointRounding.AwayFromZero);
+                forecasts.Add(new FinanceForecastMonthDto
+                {
+                    Month = forecastDate.ToString("yyyy-MM"),
+                    Revenue = projectedRevenue,
+                    Expenses = projectedExpenses,
+                    NetProfit = projectedRevenue - projectedExpenses
+                });
+            }
+
+            return Ok(new FinanceForecastDto
+            {
+                BranchID = effectiveBranchId,
+                HistoryStart = historyStart,
+                HistoryEnd = historyEnd.AddDays(-1),
+                HistoryMonths = historyMonths,
+                ForecastMonths = forecastMonths,
+                ObservedMonths = observedMonths,
+                Method = observedMonths == 0 ? "NoHistory" : useTrend ? "LinearTrend" : "HistoricalAverage",
+                Historical = historical,
+                Forecast = forecasts
+            });
         }
 
         // 9. POST: api/Finance/JournalVouchers - ترحيل قيد يومية متزن
@@ -363,12 +621,22 @@ namespace EnterpriseERP.API.Controllers
             try
             {
                 var voucher = MapVoucherDto(dto);
+                var (branchId, allowed, branchSelectionRequired) = await ResolveWriteBranchAsync(dto.BranchID);
+                if (!allowed)
+                {
+                    return branchSelectionRequired
+                        ? BadRequest(new { message = "يرجى اختيار الفرع قبل ترحيل القيد." })
+                        : StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بإنشاء قيود لهذا الفرع." });
+                }
+                voucher.BranchID = branchId;
+                var actor = ErpRoles.ResolveActorName(HttpContext);
+                voucher.CreatedBy = actor;
                 if (string.IsNullOrWhiteSpace(voucher.Description))
                 {
                     return BadRequest(new { message = "بيان القيد المالي مطلوب إجبارياً." });
                 }
 
-                var posted = await _accountingService.PostJournalVoucherAsync(voucher, voucher.CreatedBy ?? "System Admin");
+                var posted = await _accountingService.PostJournalVoucherAsync(voucher, actor);
                 return CreatedAtAction(nameof(GetJournalEntry), new { id = posted.EntryID }, posted);
             }
             catch (InvalidOperationException ex)
@@ -379,6 +647,7 @@ namespace EnterpriseERP.API.Controllers
 
         // 10. GET: api/Finance/JournalVouchers/5 - تفاصيل القيد مع البنود والحسابات ومراكز التكلفة
         [HttpGet("JournalVouchers/{id:int}")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
         public async Task<ActionResult<JournalEntry>> GetJournalVoucher(int id)
         {
             if (id <= 0)
@@ -398,6 +667,15 @@ namespace EnterpriseERP.API.Controllers
             {
                 return NotFound(new { message = $"القيد المالي #{id} غير موجود." });
             }
+            if (entry.BranchID.HasValue &&
+                !await _branchAccess.CanAccessBranchAsync(HttpContext, entry.BranchID.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بالوصول إلى بيانات هذا الفرع." });
+            }
+            if (!entry.BranchID.HasValue && ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بالوصول إلى قيد غير مرتبط بفرع." });
+            }
 
             return Ok(entry);
         }
@@ -414,7 +692,25 @@ namespace EnterpriseERP.API.Controllers
 
             try
             {
-                var revVoucher = await _accountingService.ReverseJournalVoucherAsync(id, reason, "System Accountant");
+                var entry = await _context.JournalEntries
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(journal => journal.EntryID == id);
+                if (entry == null)
+                {
+                    return NotFound(new { message = $"القيد المالي #{id} غير موجود." });
+                }
+                if (entry.BranchID.HasValue &&
+                    !await _branchAccess.CanAccessBranchAsync(HttpContext, entry.BranchID.Value))
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بعكس قيد لهذا الفرع." });
+                }
+                if (!entry.BranchID.HasValue && ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بعكس قيد غير مرتبط بفرع." });
+                }
+
+                var actor = ErpRoles.ResolveActorName(HttpContext);
+                var revVoucher = await _accountingService.ReverseJournalVoucherAsync(id, reason, actor);
                 return Ok(new
                 {
                     message = "تم عكس القيد بنجاح",
@@ -445,7 +741,17 @@ namespace EnterpriseERP.API.Controllers
 
             try
             {
-                var posted = await _accountingService.PostReceiptAsync(dto, dto.CreatedBy ?? "System Admin");
+                var actor = ErpRoles.ResolveActorName(HttpContext);
+                var (branchId, allowed, branchSelectionRequired) = await ResolveWriteBranchAsync(dto.BranchID);
+                if (!allowed)
+                {
+                    return branchSelectionRequired
+                        ? BadRequest(new { message = "يرجى اختيار الفرع قبل ترحيل سند القبض." })
+                        : StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بإنشاء سندات لهذا الفرع." });
+                }
+                dto.BranchID = branchId;
+                dto.CreatedBy = actor;
+                var posted = await _accountingService.PostReceiptAsync(dto, actor);
                 return CreatedAtAction(nameof(GetJournalEntry), new { id = posted.EntryID }, posted);
             }
             catch (InvalidOperationException ex)
@@ -466,13 +772,74 @@ namespace EnterpriseERP.API.Controllers
 
             try
             {
-                var posted = await _accountingService.PostPaymentAsync(dto, dto.CreatedBy ?? "System Admin");
+                var actor = ErpRoles.ResolveActorName(HttpContext);
+                var (branchId, allowed, branchSelectionRequired) = await ResolveWriteBranchAsync(dto.BranchID);
+                if (!allowed)
+                {
+                    return branchSelectionRequired
+                        ? BadRequest(new { message = "يرجى اختيار الفرع قبل ترحيل سند الصرف." })
+                        : StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بإنشاء سندات لهذا الفرع." });
+                }
+                dto.BranchID = branchId;
+                dto.CreatedBy = actor;
+                var posted = await _accountingService.PostPaymentAsync(dto, actor);
                 return CreatedAtAction(nameof(GetJournalEntry), new { id = posted.EntryID }, posted);
             }
             catch (InvalidOperationException ex)
             {
                 return BadRequest(new { message = ex.Message });
             }
+        }
+
+        private async Task<(int? BranchId, bool Allowed, bool BranchSelectionRequired)> ResolveWriteBranchAsync(int? requestedBranchId)
+        {
+            var branchId = ErpBranch.ResolveBranchId(HttpContext, requestedBranchId);
+            if (branchId.HasValue)
+            {
+                return (branchId, await _branchAccess.CanAccessBranchAsync(HttpContext, branchId.Value), false);
+            }
+
+            if (ErpRoles.ResolveRole(HttpContext) == ErpRoles.Admin)
+            {
+                return (null, true, false);
+            }
+
+            var accessibleBranchIds = await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
+            if (accessibleBranchIds.Count == 1)
+            {
+                return (accessibleBranchIds[0], true, false);
+            }
+
+            return (null, false, accessibleBranchIds.Count > 1);
+        }
+
+        private static decimal ForecastValue(decimal[] values, int monthsAhead, bool useTrend)
+        {
+            if (values.Length == 0)
+            {
+                return 0m;
+            }
+
+            var average = values.Average();
+            if (!useTrend || values.Length < 3)
+            {
+                return average;
+            }
+
+            var meanX = (values.Length - 1) / 2d;
+            var meanY = (double)average;
+            var numerator = 0d;
+            var denominator = 0d;
+            for (var index = 0; index < values.Length; index++)
+            {
+                var xDelta = index - meanX;
+                numerator += xDelta * ((double)values[index] - meanY);
+                denominator += xDelta * xDelta;
+            }
+
+            var slope = denominator == 0d ? 0d : numerator / denominator;
+            var projected = meanY + slope * (values.Length + monthsAhead - meanX);
+            return (decimal)projected;
         }
 
         private static JournalEntry MapVoucherDto(CreateJournalVoucherDto dto)
@@ -492,14 +859,15 @@ namespace EnterpriseERP.API.Controllers
                 ReferenceNumber = dto.ReferenceNumber,
                 SourceDocument = sourceDoc,
                 SourceDocumentID = sourceDocId,
+                BranchID = dto.BranchID,
                 CreatedBy = string.IsNullOrWhiteSpace(dto.CreatedBy) ? "System Admin" : dto.CreatedBy.Trim(),
                 Lines = (dto.Lines ?? new List<CreateJournalVoucherLineDto>()).Select(l => new JournalEntryLine
                 {
-                    AccountID = l.AccountID ?? l.AccountId ?? 0,
+                    AccountID = l.AccountID ?? 0,
                     Debit = l.Debit,
                     Credit = l.Credit,
                     Description = l.Description ?? l.Memo,
-                    CostCenterID = l.CostCenterID ?? l.CostCenterId
+                    CostCenterID = l.CostCenterID
                 }).ToList()
             };
         }
@@ -517,24 +885,25 @@ namespace EnterpriseERP.API.Controllers
         public string? ReferenceType { get; set; }
         public int? SourceDocumentID { get; set; }
         public int? ReferenceId { get; set; }
+        public int? BranchID { get; set; }
         public string? CreatedBy { get; set; }
         public List<CreateJournalVoucherLineDto> Lines { get; set; } = new();
     }
 
     public class CreateJournalVoucherLineDto
     {
+        // Case-insensitive JSON binding maps client payloads like "accountId" / "costCenterId" here.
         public int? AccountID { get; set; }
-        public int? AccountId { get; set; }
         public decimal Debit { get; set; }
         public decimal Credit { get; set; }
         public string? Description { get; set; }
         public string? Memo { get; set; }
         public int? CostCenterID { get; set; }
-        public int? CostCenterId { get; set; }
     }
 
     public class FinanceSummaryDto
     {
+        public int? BranchID { get; set; }
         public decimal TotalSalesRevenue { get; set; }
         public decimal TotalPurchaseCosts { get; set; }
         public decimal GeneralExpenses { get; set; }
@@ -549,6 +918,27 @@ namespace EnterpriseERP.API.Controllers
         public string Month { get; set; } = string.Empty;
         public decimal Revenue { get; set; }
         public decimal Purchases { get; set; }
+        public decimal Expenses { get; set; }
+        public decimal NetProfit { get; set; }
+    }
+
+    public class FinanceForecastDto
+    {
+        public int? BranchID { get; set; }
+        public DateTime HistoryStart { get; set; }
+        public DateTime HistoryEnd { get; set; }
+        public int HistoryMonths { get; set; }
+        public int ForecastMonths { get; set; }
+        public int ObservedMonths { get; set; }
+        public string Method { get; set; } = string.Empty;
+        public List<FinanceForecastMonthDto> Historical { get; set; } = new();
+        public List<FinanceForecastMonthDto> Forecast { get; set; } = new();
+    }
+
+    public class FinanceForecastMonthDto
+    {
+        public string Month { get; set; } = string.Empty;
+        public decimal Revenue { get; set; }
         public decimal Expenses { get; set; }
         public decimal NetProfit { get; set; }
     }

@@ -7,13 +7,24 @@ namespace EnterpriseERP.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Sales, ErpRoles.Warehouse, ErpRoles.User)]
     public class SalesOrdersController : ControllerBase
     {
         private readonly AppDbContext _context;
+        private readonly IAccountingService _accountingService;
+        private readonly BranchAccessService _branchAccess;
+        private readonly PricingMatrixService _pricingMatrix;
 
-        public SalesOrdersController(AppDbContext context)
+        public SalesOrdersController(
+            AppDbContext context,
+            IAccountingService accountingService,
+            BranchAccessService branchAccess,
+            PricingMatrixService pricingMatrix)
         {
             _context = context;
+            _accountingService = accountingService;
+            _branchAccess = branchAccess;
+            _pricingMatrix = pricingMatrix;
         }
 
         // 1. GET: api/SalesOrders
@@ -22,12 +33,28 @@ namespace EnterpriseERP.API.Controllers
             [FromQuery] DateTime? startDate = null,
             [FromQuery] DateTime? endDate = null,
             [FromQuery] string? status = null,
-            [FromQuery] string? search = null)
+            [FromQuery] string? search = null,
+            [FromQuery] int? branchId = null)
         {
             var query = _context.SalesOrders
                 .AsNoTracking()
                 .Include(o => o.Salesman)
                 .AsQueryable();
+            var effectiveBranchId = ErpBranch.ResolveBranchId(HttpContext, branchId);
+            if (effectiveBranchId.HasValue)
+            {
+                if (!await _branchAccess.CanAccessBranchAsync(HttpContext, effectiveBranchId.Value))
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بعرض أوامر بيع هذا الفرع." });
+                }
+                query = query.Where(order => order.BranchID == effectiveBranchId.Value);
+            }
+            else if (ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                var accessibleBranchIds = await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
+                query = query.Where(order => order.BranchID.HasValue &&
+                    accessibleBranchIds.Contains(order.BranchID.Value));
+            }
 
             if (startDate.HasValue)
             {
@@ -92,6 +119,12 @@ namespace EnterpriseERP.API.Controllers
             {
                 return NotFound(new { message = $"أمر البيع #{id} غير موجود." });
             }
+            if (ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin &&
+                (!order.BranchID.HasValue ||
+                 !await _branchAccess.CanAccessBranchAsync(HttpContext, order.BranchID.Value)))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بعرض أمر البيع هذا." });
+            }
 
             order.Items = await _context.SalesOrderItems
                 .AsNoTracking()
@@ -131,6 +164,13 @@ namespace EnterpriseERP.API.Controllers
                 return BadRequest(new { message = currencyCheck.ErrorMessage });
             }
 
+            var branchResolution = await ResolveOrderBranchAsync(dto.BranchID);
+            if (branchResolution.Error != null)
+            {
+                return branchResolution.Error;
+            }
+            var effectiveBranchId = branchResolution.BranchId;
+
             var activeRole = ErpRoles.ResolveRole(HttpContext);
             var resolvedItems = new List<SalesOrderItem>();
             decimal totalAmount = dto.TotalAmount;
@@ -144,6 +184,12 @@ namespace EnterpriseERP.API.Controllers
                     .AsNoTracking()
                     .Where(p => productIds.Contains(p.ProductID))
                     .ToDictionaryAsync(p => p.ProductID);
+                var priceOverrides = await _pricingMatrix.GetEffectivePricesAsync(
+                    productIds,
+                    dto.CustomerID,
+                    effectiveBranchId,
+                    currencyCheck.CurrencyCode,
+                    currencyCheck.ExchangeRate);
 
                 decimal subTotal = 0m;
                 foreach (var itemDto in dto.Items)
@@ -162,7 +208,12 @@ namespace EnterpriseERP.API.Controllers
                         itemDto.PriceTierUsed,
                         itemDto.UnitPrice,
                         activeRole,
-                        dto.AllowMinPriceOverride);
+                        dto.AllowMinPriceOverride,
+                        priceOverrides.TryGetValue(
+                            (itemDto.ProductID, PricingEngine.NormalizePriceTier(itemDto.PriceTierUsed).ToUpperInvariant()),
+                            out var matrixPrice)
+                            ? matrixPrice
+                            : null);
 
                     if (!priceRes.IsValid)
                     {
@@ -214,6 +265,7 @@ namespace EnterpriseERP.API.Controllers
                     ? $"ORD-{DateTime.Now:yyyyMMdd}-{Random.Shared.Next(100, 999)}"
                     : dto.OrderNumber.Trim(),
                 CustomerID = dto.CustomerID,
+                BranchID = effectiveBranchId,
                 OrderDate = dto.OrderDate == default ? DateTime.Now : dto.OrderDate,
                 Status = string.IsNullOrWhiteSpace(dto.Status) ? "Confirmed" : dto.Status.Trim(),
                 TotalAmount = totalAmount,
@@ -245,17 +297,9 @@ namespace EnterpriseERP.API.Controllers
                 // Automatic Journal Entry for confirmed sales
                 if (string.Equals(salesOrder.Status, "Confirmed", StringComparison.OrdinalIgnoreCase))
                 {
-                    var journalEntry = new JournalEntry
-                    {
-                        TransactionDate = salesOrder.OrderDate,
-                        Description = $"إيراد أمر بيع #{salesOrder.OrderNumber} ({salesOrder.CurrencyCode})",
-                        Amount = baseTotal,
-                        Type = "Sale",
-                        ReferenceNumber = salesOrder.OrderNumber,
-                        CreatedBy = ErpRoles.ResolveActorName(HttpContext)
-                    };
-                    _context.JournalEntries.Add(journalEntry);
-                    await _context.SaveChangesAsync();
+                    await _accountingService.PostSalesOrderAsync(
+                        salesOrder,
+                        ErpRoles.ResolveActorName(HttpContext));
                 }
 
                 await AuditHelper.LogAsync(
@@ -293,6 +337,17 @@ namespace EnterpriseERP.API.Controllers
             {
                 return NotFound(new { message = $"أمر البيع #{id} غير موجود." });
             }
+            if (ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin &&
+                (!existing.BranchID.HasValue ||
+                 !await _branchAccess.CanAccessBranchAsync(HttpContext, existing.BranchID.Value)))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بتعديل أمر البيع هذا." });
+            }
+            if (string.Equals(existing.Status, "Confirmed", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new { message = "لا يمكن تعديل أمر بيع مرحّل محاسبياً؛ أنشئ مستند تصحيح بدلاً من تعديل القيد الأصلي." });
+            }
+            var oldStatus = existing.Status;
 
             if (dto.CustomerID > 0 && dto.CustomerID != existing.CustomerID)
             {
@@ -328,6 +383,13 @@ namespace EnterpriseERP.API.Controllers
                 return BadRequest(new { message = currencyCheck.ErrorMessage });
             }
 
+            var branchResolution = await ResolveOrderBranchAsync(dto.BranchID ?? existing.BranchID);
+            if (branchResolution.Error != null)
+            {
+                return branchResolution.Error;
+            }
+            var effectiveBranchId = branchResolution.BranchId;
+
             var activeRole = ErpRoles.ResolveRole(HttpContext);
             var taxRate = dto.TaxRate >= 0m ? dto.TaxRate : existing.TaxRate;
             decimal totalAmount = dto.TotalAmount > 0m ? dto.TotalAmount : existing.TotalAmount;
@@ -343,6 +405,12 @@ namespace EnterpriseERP.API.Controllers
                         .AsNoTracking()
                         .Where(p => productIds.Contains(p.ProductID))
                         .ToDictionaryAsync(p => p.ProductID);
+                    var priceOverrides = await _pricingMatrix.GetEffectivePricesAsync(
+                        productIds,
+                        existing.CustomerID,
+                        effectiveBranchId,
+                        currencyCheck.CurrencyCode,
+                        currencyCheck.ExchangeRate);
 
                     var newItems = new List<SalesOrderItem>();
                     decimal subTotal = 0m;
@@ -364,7 +432,12 @@ namespace EnterpriseERP.API.Controllers
                             itemDto.PriceTierUsed,
                             itemDto.UnitPrice,
                             activeRole,
-                            dto.AllowMinPriceOverride);
+                            dto.AllowMinPriceOverride,
+                            priceOverrides.TryGetValue(
+                                (itemDto.ProductID, PricingEngine.NormalizePriceTier(itemDto.PriceTierUsed).ToUpperInvariant()),
+                                out var matrixPrice)
+                                ? matrixPrice
+                                : null);
 
                         if (!priceRes.IsValid)
                         {
@@ -413,6 +486,7 @@ namespace EnterpriseERP.API.Controllers
 
                 existing.OrderDate = dto.OrderDate == default ? existing.OrderDate : dto.OrderDate;
                 existing.OrderNumber = string.IsNullOrWhiteSpace(dto.OrderNumber) ? existing.OrderNumber : dto.OrderNumber.Trim();
+                existing.BranchID = effectiveBranchId;
                 existing.Status = string.IsNullOrWhiteSpace(dto.Status) ? existing.Status : dto.Status.Trim();
                 existing.CurrencyCode = currencyCheck.CurrencyCode;
                 existing.ExchangeRate = currencyCheck.ExchangeRate;
@@ -422,6 +496,13 @@ namespace EnterpriseERP.API.Controllers
                 existing.BaseCurrencyTotal = PricingEngine.ConvertToBaseKwd(totalAmount, currencyCheck.ExchangeRate);
 
                 await _context.SaveChangesAsync();
+                if (!string.Equals(oldStatus, "Confirmed", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(existing.Status, "Confirmed", StringComparison.OrdinalIgnoreCase))
+                {
+                    await _accountingService.PostSalesOrderAsync(
+                        existing,
+                        ErpRoles.ResolveActorName(HttpContext));
+                }
 
                 await AuditHelper.LogAsync(
                     _context,
@@ -458,6 +539,16 @@ namespace EnterpriseERP.API.Controllers
             {
                 return NotFound(new { message = $"أمر البيع #{id} غير موجود." });
             }
+            if (ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin &&
+                (!order.BranchID.HasValue ||
+                 !await _branchAccess.CanAccessBranchAsync(HttpContext, order.BranchID.Value)))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بحذف أمر البيع هذا." });
+            }
+            if (string.Equals(order.Status, "Confirmed", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new { message = "لا يمكن حذف أمر بيع مرحّل محاسبياً. استخدم إجراء الإلغاء أو مستند التصحيح للحفاظ على سجل التدقيق." });
+            }
 
             var orderItems = await _context.SalesOrderItems.Where(i => i.OrderID == id).ToListAsync();
             if (orderItems.Count > 0)
@@ -479,6 +570,38 @@ namespace EnterpriseERP.API.Controllers
 
             return NoContent();
         }
+
+        private async Task<(int? BranchId, ActionResult? Error)> ResolveOrderBranchAsync(int? requestedBranchId)
+        {
+            var branchId = ErpBranch.ResolveBranchId(HttpContext, requestedBranchId);
+            if (!branchId.HasValue && ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                var accessibleBranchIds = await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
+                if (accessibleBranchIds.Count == 0)
+                {
+                    return (null, StatusCode(StatusCodes.Status403Forbidden, new { message = "لا يوجد لديك فرع نشط ومصرح به." }));
+                }
+                if (accessibleBranchIds.Count > 1)
+                {
+                    return (null, BadRequest(new { message = "يرجى اختيار الفرع لأمر البيع." }));
+                }
+                branchId = accessibleBranchIds[0];
+            }
+
+            if (branchId.HasValue)
+            {
+                if (!await _context.Branches.AnyAsync(branch => branch.BranchID == branchId.Value && branch.IsActive))
+                {
+                    return (null, BadRequest(new { message = "الفرع المحدد غير موجود أو غير نشط." }));
+                }
+                if (!await _branchAccess.CanAccessBranchAsync(HttpContext, branchId.Value))
+                {
+                    return (null, StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك باستخدام هذا الفرع." }));
+                }
+            }
+
+            return (branchId, null);
+        }
     }
 
     public sealed class SalesOrderUpsertDto
@@ -486,6 +609,7 @@ namespace EnterpriseERP.API.Controllers
         public int OrderID { get; set; }
         public string? OrderNumber { get; set; }
         public int CustomerID { get; set; }
+        public int? BranchID { get; set; }
         public DateTime OrderDate { get; set; } = DateTime.Now;
         public string? Status { get; set; }
         public decimal TotalAmount { get; set; }

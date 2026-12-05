@@ -5,3 +5,7 @@ obj/
 *.suo
 publish/
 *.log
+.aider*
+.env
+.env
+.env

@@ -16,6 +16,8 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 
 // 1.1 Register Enterprise Core Accounting, Auth & Business Services
 builder.Services.AddScoped<IAccountingService, AccountingService>();
+builder.Services.AddScoped<BranchAccessService>();
+builder.Services.AddScoped<PricingMatrixService>();
 builder.Services.AddSingleton<AuthTokenService>();
 builder.Services.AddScoped<IPasswordHasher<AppUser>, PasswordHasher<AppUser>>();
 
@@ -83,6 +85,7 @@ app.MapGet("/health", () => Results.Ok(new
 app.MapGet("/api-docs", () => Results.Redirect("/swagger")).AllowAnonymous();
 
 // Bearer Token Session Middleware (validates HMAC-SHA256 session tokens from /api/auth/login)
+// and enforces authentication for every /api endpoint except the login endpoint itself.
 app.Use(async (context, next) =>
 {
     var authHeader = context.Request.Headers.Authorization.FirstOrDefault();
@@ -94,8 +97,38 @@ app.Use(async (context, next) =>
         if (principal != null)
         {
             context.User = principal;
+            var userId = ErpRoles.ResolveUserId(context);
+            if (userId.HasValue)
+            {
+                var db = context.RequestServices.GetRequiredService<AppDbContext>();
+                var user = await db.AppUsers
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(candidate => candidate.Id == userId.Value);
+                if (user == null || !user.IsActive ||
+                    !string.Equals(ErpRoles.Normalize(user.Role), ErpRoles.ResolveRole(context), StringComparison.OrdinalIgnoreCase))
+                {
+                    context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
+                }
+            }
         }
     }
+
+    var isApiRequest = context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase);
+    var isLoginRequest = context.Request.Path.StartsWithSegments("/api/auth/login", StringComparison.OrdinalIgnoreCase);
+    var isPreflight = HttpMethods.IsOptions(context.Request.Method);
+
+    if (isApiRequest && !isLoginRequest && !isPreflight &&
+        context.User?.Identity?.IsAuthenticated != true)
+    {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        await context.Response.WriteAsJsonAsync(new
+        {
+            code = "AUTH_REQUIRED",
+            message = "يجب تسجيل الدخول أولاً أو أن الجلسة قد انتهت. يرجى تسجيل الدخول مرة أخرى."
+        });
+        return;
+    }
+
     await next();
 });
 

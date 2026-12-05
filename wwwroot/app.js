@@ -28,34 +28,355 @@ function resolveApiBaseUrl() {
 
 const API_URL = resolveApiBaseUrl();
 
-// Active User & RBAC Context
-let currentUserRole = localStorage.getItem('ERP_USER_ROLE') || 'Admin';
+// ============================================================================
+// AUTHENTICATED SESSION, BRANCH CONTEXT & API TRANSPORT
+// ============================================================================
+const SESSION_STORAGE_KEY = 'ERP_SESSION_V1';
+const BRANCH_STORAGE_KEY = 'ERP_ACTIVE_BRANCH_ID';
+const ROLE_TITLES = {
+    'Admin': 'مدير النظام (كامل الصلاحيات)',
+    'Accountant': 'محاسب مالي (المالية والفواتير والتقارير)',
+    'Sales': 'مسؤول مبيعات (العملاء والعروض والفواتير)',
+    'Warehouse': 'أمين مستودع (المخازن والأصناف والتوريدات)',
+    'User': 'مستخدم قياسي (قراءة محدودة)'
+};
 
-function setAppRole(role) {
-    currentUserRole = role;
-    localStorage.setItem('ERP_USER_ROLE', role);
-    const badge = document.getElementById('activeRoleBadge');
-    if (badge) {
-        const titles = {
-            'Admin': 'مدير النظام (كامل الصلاحيات)',
-            'Accountant': 'محاسب مالي (المالية والفواتير والتقارير)',
-            'Sales': 'مسؤول مبيعات (العملاء والعروض والفواتير)',
-            'Warehouse': 'أمين مستودع (المخازن والأصناف والتوريدات)'
-        };
-        badge.innerText = titles[role] || role;
+let currentUserRole = 'User';
+let currentUser = null;
+let sessionToken = null;
+let currentBranchId = Number(localStorage.getItem(BRANCH_STORAGE_KEY) || 0) || null;
+let globalBranches = [];
+let currentSection = 'dashboard';
+
+function readStoredSession() {
+    try {
+        const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+        if (!raw) return null;
+        const session = JSON.parse(raw);
+        if (!session || !session.token || !session.user) return null;
+        if (session.expiresAt && new Date(session.expiresAt).getTime() <= Date.now()) {
+            localStorage.removeItem(SESSION_STORAGE_KEY);
+            return null;
+        }
+        return session;
+    } catch {
+        return null;
     }
-    showToast(`تم التبديل إلى دور: ${role}`, 'success');
 }
 
-// Global API Fetch wrapper with automatic X-User-Role injection
-async function apiFetch(url, options = {}) {
-    options.headers = options.headers || {};
-    if (!(options.headers instanceof Headers)) {
-        options.headers['X-User-Role'] = currentUserRole;
-    } else {
-        options.headers.set('X-User-Role', currentUserRole);
+function applySession(session) {
+    sessionToken = session.token;
+    currentUser = session.user;
+    currentUserRole = session.role || session.user?.role || 'User';
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    // Remove the legacy spoofable role store; role now comes from the signed token only.
+    localStorage.removeItem('ERP_USER_ROLE');
+
+    const overlay = document.getElementById('loginScreenOverlay');
+    const shell = document.getElementById('erpAppShell');
+    if (overlay) overlay.classList.add('hidden');
+    if (shell) shell.classList.remove('hidden');
+
+    const fullNameEl = document.getElementById('topbarUserFullName');
+    const roleEl = document.getElementById('topbarUserRole');
+    const badge = document.getElementById('activeRoleBadge');
+    if (fullNameEl) fullNameEl.textContent = currentUser?.fullName || currentUser?.username || 'مستخدم';
+    if (roleEl) roleEl.textContent = currentUserRole;
+    if (badge) badge.textContent = ROLE_TITLES[currentUserRole] || currentUserRole;
+
+    applyRolePermissions(currentUserRole);
+}
+
+function clearSession(showLogin = true, message = '') {
+    sessionToken = null;
+    currentUser = null;
+    currentUserRole = 'User';
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    localStorage.removeItem('ERP_USER_ROLE');
+
+    if (showLogin) {
+        showLoginScreen(message || 'يجب تسجيل الدخول للمتابعة.');
     }
-    return fetch(url, options);
+}
+
+function showLoginScreen(message = '') {
+    const overlay = document.getElementById('loginScreenOverlay');
+    const shell = document.getElementById('erpAppShell');
+    if (overlay) overlay.classList.remove('hidden');
+    if (shell) shell.classList.add('hidden');
+    const errorBox = document.getElementById('loginErrorBox');
+    const errorText = document.getElementById('loginErrorText');
+    if (message && errorBox && errorText) {
+        errorText.textContent = message;
+        errorBox.classList.remove('hidden');
+        errorBox.classList.add('flex');
+    } else if (errorBox) {
+        errorBox.classList.add('hidden');
+        errorBox.classList.remove('flex');
+    }
+    const password = document.getElementById('loginPassword');
+    if (password) password.value = '';
+}
+
+function applyRolePermissions(role) {
+    document.querySelectorAll('[data-role-allowed]').forEach(el => {
+        const allowed = (el.getAttribute('data-role-allowed') || '')
+            .split(',')
+            .map(r => r.trim())
+            .filter(Boolean);
+        const canShow = allowed.length === 0 || role === 'Admin' || allowed.includes(role);
+        el.classList.toggle('hidden', !canShow);
+    });
+
+    const canViewMargins = role === 'Admin' || role === 'Accountant';
+    document.querySelectorAll('[data-margin-only]').forEach(el => {
+        el.style.display = canViewMargins ? '' : 'none';
+    });
+}
+
+// Kept for backwards compatibility with older markup. The backend role is never changed here.
+function setAppRole(role) {
+    currentUserRole = role || currentUserRole;
+    applyRolePermissions(currentUserRole);
+    const badge = document.getElementById('activeRoleBadge');
+    if (badge) badge.innerText = ROLE_TITLES[currentUserRole] || currentUserRole;
+}
+
+// Global API Fetch wrapper: injects the signed Bearer token + active branch, never a client-selected role.
+async function apiFetch(url, options = {}) {
+    const fetchOptions = { ...options };
+    const includeBranchContext = fetchOptions.includeBranchContext !== false;
+    delete fetchOptions.includeBranchContext;
+    const headers = new Headers(fetchOptions.headers || {});
+    if (sessionToken) {
+        headers.set('Authorization', `Bearer ${sessionToken}`);
+    }
+    if (includeBranchContext && currentBranchId) {
+        headers.set('X-Branch-ID', String(currentBranchId));
+    }
+    fetchOptions.headers = headers;
+
+    const response = await fetch(url, fetchOptions);
+    if (response.status === 401 && !String(url).toLowerCase().includes('/auth/login')) {
+        clearSession(true, 'انتهت صلاحية الجلسة أو تم إلغاؤها. يرجى تسجيل الدخول مرة أخرى.');
+    }
+    if (response.status === 403) {
+        const error = await response.clone().json().catch(() => ({}));
+        showToast(error.message || 'ليس لديك صلاحية لتنفيذ هذا الإجراء أو الوصول إلى هذا الفرع.', 'error');
+    }
+    return response;
+}
+
+// ============================================================================
+// LOGIN / LOGOUT / SESSION RESTORE
+// ============================================================================
+async function handleLoginSubmit(event) {
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
+
+    const usernameInput = document.getElementById('loginUsername');
+    const passwordInput = document.getElementById('loginPassword');
+    const errorBox = document.getElementById('loginErrorBox');
+    const errorText = document.getElementById('loginErrorText');
+    const submitButton = document.getElementById('btnLoginSubmit');
+
+    const username = (usernameInput?.value || '').trim();
+    const password = passwordInput?.value || '';
+
+    if (errorBox) {
+        errorBox.classList.add('hidden');
+        errorBox.classList.remove('flex');
+    }
+
+    if (!username || !password) {
+        if (errorBox && errorText) {
+            errorText.textContent = 'يرجى إدخال اسم المستخدم (أو البريد الإلكتروني) وكلمة المرور.';
+            errorBox.classList.remove('hidden');
+            errorBox.classList.add('flex');
+        }
+        return;
+    }
+
+    const originalButtonHtml = submitButton ? submitButton.innerHTML : '';
+    const quickLoginButtons = Array.from(document.querySelectorAll('button[onclick^="quickLogin("]'));
+    const quickButtonDisabledStates = quickLoginButtons.map(button => button.disabled);
+    if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>جارٍ تسجيل الدخول...</span>';
+    }
+    quickLoginButtons.forEach(button => { button.disabled = true; });
+
+    try {
+        const response = await fetch(`${API_URL}/Auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password })
+        });
+
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.token) {
+            throw new Error(data.message || 'بيانات الدخول غير صحيحة أو تعذر الاتصال بالخادم.');
+        }
+
+        applySession({
+            token: data.token,
+            expiresAt: data.expiresAt,
+            role: data.role || data.user?.role || 'User',
+            user: data.user || { username, fullName: username, role: data.role || 'User' }
+        });
+
+        if (passwordInput) passwordInput.value = '';
+        showToast(`أهلاً ${currentUser?.fullName || username}`, 'success');
+        await loadBranches();
+        if (!sessionToken) return;
+        switchSection('dashboard');
+    } catch (error) {
+        if (errorBox && errorText) {
+            errorText.textContent = error.message || 'تعذر تسجيل الدخول. تحقق من بيانات الدخول.';
+            errorBox.classList.remove('hidden');
+            errorBox.classList.add('flex');
+        }
+        clearSession(false);
+    } finally {
+        if (submitButton) {
+            submitButton.disabled = false;
+            submitButton.innerHTML = originalButtonHtml;
+        }
+        quickLoginButtons.forEach((button, index) => {
+            button.disabled = quickButtonDisabledStates[index];
+        });
+    }
+}
+
+function fillDemoLogin(username, password) {
+    const usernameInput = document.getElementById('loginUsername');
+    const passwordInput = document.getElementById('loginPassword');
+    if (usernameInput) usernameInput.value = username;
+    if (passwordInput) passwordInput.value = password;
+    const errorBox = document.getElementById('loginErrorBox');
+    if (errorBox) errorBox.classList.add('hidden');
+}
+
+async function quickLogin(username, password) {
+    fillDemoLogin(username, password);
+    await handleLoginSubmit(null);
+}
+
+function logoutUser() {
+    clearSession(false);
+    showLoginScreen('تم تسجيل الخروج بنجاح.');
+    const usernameInput = document.getElementById('loginUsername');
+    if (usernameInput) usernameInput.value = '';
+    showToast('تم تسجيل الخروج', 'success');
+}
+
+async function restoreSession() {
+    const session = readStoredSession();
+    if (!session) {
+        showLoginScreen();
+        return;
+    }
+
+    applySession(session);
+
+    try {
+        const response = await fetch(`${API_URL}/Auth/me`, {
+            headers: { 'Authorization': `Bearer ${session.token}` }
+        });
+        if (!response.ok) throw new Error('SESSION_INVALID');
+
+        const me = await response.json();
+        const user = me.user || session.user;
+        applySession({
+            token: session.token,
+            expiresAt: session.expiresAt,
+            role: user.role || session.role,
+            user
+        });
+
+        await loadBranches();
+        switchSection('dashboard');
+    } catch {
+        clearSession(false);
+        showLoginScreen('انتهت صلاحية الجلسة. يرجى تسجيل الدخول مرة أخرى.');
+    }
+}
+
+// ============================================================================
+// BRANCH CONTEXT
+// ============================================================================
+async function loadBranches() {
+    try {
+        const response = await apiFetch(`${API_URL}/Branches?isActive=true`);
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            throw new Error(data.message || `تعذر تحميل الفروع (HTTP ${response.status}).`);
+        }
+        globalBranches = await response.json();
+
+        const select = document.getElementById('globalBranchSelect');
+        if (!select) return;
+
+        const selected = currentBranchId;
+        const allBranchesLabel = currentUserRole === 'Admin' ? 'كل الفروع' : 'كل الفروع المصرح بها';
+        select.innerHTML = `<option value="">${allBranchesLabel}</option>` + globalBranches
+            .map(b => `<option value="${b.branchID}">${escapeHtml(b.code)} - ${escapeHtml(b.nameAr)}</option>`)
+            .join('');
+
+        const hasSelected = selected && globalBranches.some(b => Number(b.branchID) === Number(selected));
+        select.value = hasSelected ? String(selected) : '';
+        if (!hasSelected) {
+            if (currentUserRole !== 'Admin' && globalBranches.length === 1) {
+                currentBranchId = Number(globalBranches[0].branchID);
+                localStorage.setItem(BRANCH_STORAGE_KEY, String(currentBranchId));
+                select.value = String(currentBranchId);
+            } else {
+                currentBranchId = null;
+                localStorage.removeItem(BRANCH_STORAGE_KEY);
+            }
+        }
+    } catch (error) {
+        console.warn('Unable to load branches', error);
+        globalBranches = [];
+        showToast(error.message || 'تعذر تحميل الفروع المصرح بها.', 'error');
+    }
+}
+
+function setActiveBranch(value) {
+    const parsed = Number(value);
+    currentBranchId = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    if (currentBranchId) {
+        localStorage.setItem(BRANCH_STORAGE_KEY, String(currentBranchId));
+    } else {
+        localStorage.removeItem(BRANCH_STORAGE_KEY);
+    }
+
+    if (currentSection === 'pricing') {
+        const pricingFilter = document.getElementById('pricingFilterBranchId');
+        if (pricingFilter) {
+            pricingFilter.value = currentBranchId ? String(currentBranchId) : '';
+            pricingFilterInitialized = true;
+        }
+    }
+
+    const branch = globalBranches.find(b => Number(b.branchID) === Number(currentBranchId));
+    showToast(branch
+        ? `تم تطبيق فلتر الفرع: ${branch.nameAr}`
+        : currentUserRole === 'Admin' ? 'تم عرض بيانات كل الفروع' : 'تم عرض بيانات الفروع المصرح بها', 'success');
+    refreshCurrentSection();
+}
+
+async function refreshCurrentSection() {
+    if (currentSection === 'statements') return loadFinancialStatements();
+    if (currentSection === 'coa') return loadChartOfAccounts();
+    if (currentSection === 'sales') return loadInvoicesTable();
+    if (currentSection === 'finance') return loadFinanceData();
+    if (currentSection === 'stock') return loadStockModule();
+    if (currentSection === 'pricing') return loadPricingMatrix();
+    if (currentSection === 'forecast') return loadFinanceForecast();
+    if (currentSection === 'costcenters') return loadCostCenters();
+    if (currentSection === 'users') return loadUsersTable();
+    if (currentSection === 'audit') return loadAuditLogsTable();
+    return switchSection(currentSection);
 }
 
 // ============================================================================
@@ -65,9 +386,10 @@ function resetApiConfig() {
     localStorage.removeItem('ENTERPRISE_API_URL');
     showToast("تم إعادة ضبط إعدادات API وتسجيل الخروج", "error");
     
-    // Clear user role session
+    // Clear the authenticated session
+    localStorage.removeItem(SESSION_STORAGE_KEY);
     localStorage.removeItem('ERP_USER_ROLE');
-    
+
     // Force re-login by redirecting to login page
     window.location.href = 'index.html?reset-api=true';
 }
@@ -80,10 +402,15 @@ let globalCustomers = [];
 let globalWarehouses = [];
 let globalCostCenters = [];
 let globalAccounts = [];
+let globalUsers = [];
 let globalInvoices = [];
 let globalSalesOrders = [];
 let globalSuppliers = [];
 let globalPurchaseOrders = [];
+let stockWarehouses = [];
+let globalStockMovements = [];
+let globalProductPrices = [];
+let pricingFilterInitialized = false;
 let globalJournalEntries = [];
 let globalEmployees = [];
 let globalPayroll = [];
@@ -122,22 +449,66 @@ let statusChartInst = null;
 let warehouseChartInst = null;
 let financeTrendChartInst = null;
 let financeBreakdownChartInst = null;
+let forecastChartInst = null;
 
 // Toast Notifications
+let lastToastSignature = '';
+let lastToastAt = 0;
+
 function showToast(message, type = 'success') {
     const container = document.getElementById('toastContainer');
     if (!container) return;
+    const signature = `${type}:${String(message)}`;
+    if (signature === lastToastSignature && Date.now() - lastToastAt < 1000) return;
+    lastToastSignature = signature;
+    lastToastAt = Date.now();
     const toast = document.createElement('div');
     const bg = type === 'success' ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-300' : 'bg-rose-950/90 border-rose-500/40 text-rose-300';
     const icon = type === 'success' ? 'fa-circle-check text-emerald-400' : 'fa-circle-exclamation text-rose-400';
     toast.className = `${bg} backdrop-blur-xl border px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 text-xs font-bold transition-all duration-300 pointer-events-auto transform translate-y-2 opacity-0`;
-    toast.innerHTML = `<i class="fa-solid ${icon} text-base"></i><span>${message}</span>`;
+    const iconElement = document.createElement('i');
+    iconElement.className = `fa-solid ${icon} text-base`;
+    const messageElement = document.createElement('span');
+    messageElement.textContent = String(message);
+    toast.append(iconElement, messageElement);
     container.appendChild(toast);
     setTimeout(() => toast.classList.remove('translate-y-2', 'opacity-0'), 10);
     setTimeout(() => {
         toast.classList.add('opacity-0', '-translate-y-2');
         setTimeout(() => toast.remove(), 300);
     }, 4000);
+}
+
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, character => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    }[character]));
+}
+
+function formatCurrency(value, currency = globalSettings.currencySymbol || 'د.ك') {
+    const amount = Number(value);
+    const formatted = Number.isFinite(amount)
+        ? amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 })
+        : '0.00';
+    return `${formatted} ${currency}`;
+}
+
+async function getApiErrorMessage(response, fallback) {
+    const error = await response.json().catch(() => ({}));
+    return error.message || error.title || fallback;
+}
+
+function setStatusMessage(elementId, message = '', isError = false) {
+    const element = document.getElementById(elementId);
+    if (!element) return;
+    element.textContent = message;
+    element.classList.toggle('hidden', !message);
+    element.classList.toggle('text-rose-700', Boolean(message) && isError);
+    element.classList.toggle('text-slate-500', Boolean(message) && !isError);
 }
 
 function getVal(obj, ...keys) {
@@ -181,8 +552,15 @@ function renderPaginationControls(containerId, items, stateKey, changeFnName) {
 }
 
 // Section Switcher
-function switchSection(sectionId) {
-    const sections = ['dashboard', 'products', 'customers', 'warehouses', 'sales', 'coa', 'statements', 'suppliers', 'purchases', 'finance', 'hr', 'audit', 'settings'];
+function switchSection(sectionId, options = {}) {
+    const activeSection = document.getElementById(`section-${sectionId}`);
+    if (!activeSection) return;
+    if (!isRoleAllowedForElement(activeSection)) {
+        showToast('ليس لديك صلاحية لفتح هذه الوحدة.', 'error');
+        return;
+    }
+
+    const sections = ['dashboard', 'sales', 'coa', 'statements', 'finance', 'customers', 'products', 'warehouses', 'stock', 'pricing', 'forecast', 'costcenters', 'audit', 'settings', 'users'];
     sections.forEach(sec => {
         const el = document.getElementById(`section-${sec}`);
         if (el) el.classList.add('hidden');
@@ -190,28 +568,145 @@ function switchSection(sectionId) {
         if (btn) btn.className = "w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/60 transition-all";
     });
 
-    const activeSection = document.getElementById(`section-${sectionId}`);
-    if (activeSection) activeSection.classList.remove('hidden');
+    activeSection.classList.remove('hidden');
+    currentSection = sectionId;
 
     const activeBtn = document.getElementById(`nav-${sectionId}`);
     if (activeBtn) {
         activeBtn.className = "w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-bold transition-all bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-lg shadow-indigo-600/25";
     }
 
+    const crumbs = {
+        dashboard: ['نظرة عامة', 'لوحة القيادة الرئيسية'],
+        sales: ['المبيعات', 'الفواتير والمستندات التجارية'],
+        coa: ['المحاسبة', 'دليل الحسابات'],
+        statements: ['التقارير', 'القوائم المالية'],
+        finance: ['المحاسبة', 'دفتر اليومية'],
+        customers: ['المبيعات', 'العملاء والذمم'],
+        products: ['المخزون', 'الأصناف والأسعار'],
+        warehouses: ['المخزون', 'المستودعات'],
+        stock: ['المخزون', 'حركات المخزون'],
+        pricing: ['المخزون', 'مصفوفة الأسعار'],
+        forecast: ['التقارير', 'التوقعات المالية'],
+        costcenters: ['المحاسبة', 'مراكز التكلفة'],
+        audit: ['الرقابة', 'سجل التدقيق'],
+        settings: ['النظام', 'إعدادات المنشأة'],
+        users: ['الرقابة', 'المستخدمون والصلاحيات']
+    };
+    const crumb = crumbs[sectionId] || ['النظام', sectionId];
+    const cat = document.getElementById('breadcrumbCategory');
+    const cur = document.getElementById('breadcrumbCurrent');
+    const mcat = document.getElementById('mobileBreadcrumbCategory');
+    const mcur = document.getElementById('mobileBreadcrumbCurrent');
+    if (cat) cat.textContent = crumb[0];
+    if (cur) cur.textContent = crumb[1];
+    if (mcat) mcat.textContent = crumb[0];
+    if (mcur) mcur.textContent = crumb[1];
+
     if (sectionId === 'dashboard') loadDashboardData();
     if (sectionId === 'products') loadProductsTable();
     if (sectionId === 'customers') loadCustomersTable();
-    if (sectionId === 'warehouses') loadWarehousesTable();
-    if (sectionId === 'sales') { loadInvoicesTable(); loadSalesTable(); }
+    if (sectionId === 'warehouses') loadWarehousesTable(true);
+    if (sectionId === 'stock') loadStockModule();
+    if (sectionId === 'pricing') loadPricingMatrix();
+    if (sectionId === 'forecast') loadFinanceForecast();
+    if (sectionId === 'sales') {
+        if (options.docType) {
+            const docFilter = document.getElementById('filterDocType');
+            if (docFilter) docFilter.value = options.docType;
+        }
+        loadInvoicesTable();
+        if (typeof loadSalesTable === 'function') loadSalesTable();
+    }
     if (sectionId === 'coa') loadChartOfAccounts();
-    if (sectionId === 'statements') loadFinancialStatements();
-    if (sectionId === 'suppliers') loadSuppliersTable();
-    if (sectionId === 'purchases') loadPurchasesTable();
+    if (sectionId === 'statements') {
+        if (options.statementTab) {
+            setStatementSubTab(options.statementTab);
+        } else {
+            loadFinancialStatements();
+        }
+    }
     if (sectionId === 'finance') loadFinanceData();
-    if (sectionId === 'hr') { loadEmployeesTable(); loadPayrollTable(); }
+    if (sectionId === 'costcenters') loadCostCenters();
     if (sectionId === 'audit') loadAuditLogsTable();
     if (sectionId === 'settings') loadSettings();
+    if (sectionId === 'users') loadUsersTable();
 }
+
+// ============================================================================
+// MODULES HUB / APP LAUNCHER
+// ============================================================================
+function toggleModulesHub() {
+    const overlay = document.getElementById('modulesHubOverlay');
+    if (!overlay) return;
+    const willOpen = overlay.classList.contains('hidden');
+    overlay.classList.toggle('hidden', !willOpen);
+    if (willOpen) {
+        const search = document.getElementById('modulesHubSearch');
+        if (search) {
+            search.value = '';
+            filterModulesHub();
+            search.focus();
+        }
+    }
+}
+
+function closeModulesHub() {
+    const overlay = document.getElementById('modulesHubOverlay');
+    if (overlay) overlay.classList.add('hidden');
+}
+
+function handleHubOverlayClick(event) {
+    if (event.target && event.target.id === 'modulesHubOverlay') {
+        closeModulesHub();
+    }
+}
+
+function isRoleAllowedForElement(element) {
+    const allowed = (element.getAttribute('data-role-allowed') || '')
+        .split(',')
+        .map(r => r.trim())
+        .filter(Boolean);
+    return allowed.length === 0 || currentUserRole === 'Admin' || allowed.includes(currentUserRole);
+}
+
+function filterModulesHub() {
+    const query = (document.getElementById('modulesHubSearch')?.value || '').trim().toLowerCase();
+    const categories = document.querySelectorAll('#modulesHubGrid .hub-category');
+
+    categories.forEach(category => {
+        if (!isRoleAllowedForElement(category)) {
+            category.classList.add('hidden');
+            return;
+        }
+
+        let visibleTiles = 0;
+        category.querySelectorAll('.hub-tile').forEach(tile => {
+            const roleAllowed = isRoleAllowedForElement(tile);
+            const keywords = `${tile.getAttribute('data-keywords') || ''} ${tile.textContent || ''}`.toLowerCase();
+            const matches = !query || keywords.includes(query);
+            const show = roleAllowed && matches;
+            tile.classList.toggle('hidden', !show);
+            if (show) visibleTiles += 1;
+        });
+        category.classList.toggle('hidden', visibleTiles === 0);
+    });
+}
+
+function navigateFromHub(sectionId, options = {}) {
+    closeModulesHub();
+    switchSection(sectionId, options);
+}
+
+document.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        toggleModulesHub();
+    }
+    if (event.key === 'Escape') {
+        closeModulesHub();
+    }
+});
 
 // =========================================================================
 // 1. CHART OF ACCOUNTS (COA) ENGINE
@@ -221,12 +716,12 @@ let coaViewMode = 'tree'; // 'tree' or 'table'
 async function loadChartOfAccounts() {
     try {
         const res = await apiFetch(`${API_URL}/Accounts`);
-        if (!res.ok) throw new Error();
+        if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر تحميل دليل الحسابات.'));
         globalAccounts = await res.json();
         renderChartOfAccounts();
     } catch (e) {
         console.error(e);
-        showToast("تعذر تحميل دليل الحسابات", "error");
+        showToast(e.message || "تعذر تحميل دليل الحسابات", "error");
     }
 }
 
@@ -438,48 +933,71 @@ async function deleteAccount(id) {
 // =========================================================================
 // 2. FINANCIAL STATEMENTS ENGINE (TRIAL BALANCE & INCOME STATEMENT)
 // =========================================================================
-let statementSubTab = 'tb'; // 'tb' or 'is'
+let statementSubTab = 'tb'; // 'tb' (Trial Balance), 'is' (Income Statement), 'bs' (Balance Sheet)
+let lastTrialBalance = null;
+let lastIncomeStatement = null;
+let lastBalanceSheet = null;
 
 function setStatementSubTab(tab) {
     statementSubTab = tab;
-    document.getElementById('tbViewContainer').classList.toggle('hidden', tab !== 'tb');
-    document.getElementById('isViewContainer').classList.toggle('hidden', tab !== 'is');
-    document.getElementById('btnSubTabTb').className = tab === 'tb' ? 'px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white' : 'px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 text-slate-400 hover:text-white';
-    document.getElementById('btnSubTabIs').className = tab === 'is' ? 'px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white' : 'px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 text-slate-400 hover:text-white';
+    document.getElementById('tbViewContainer')?.classList.toggle('hidden', tab !== 'tb');
+    document.getElementById('isViewContainer')?.classList.toggle('hidden', tab !== 'is');
+    document.getElementById('bsViewContainer')?.classList.toggle('hidden', tab !== 'bs');
+
+    const activeClass = 'px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 text-white';
+    const idleClass = 'px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200';
+    const buttons = { tb: 'btnSubTabTb', is: 'btnSubTabIs', bs: 'btnSubTabBs' };
+    Object.entries(buttons).forEach(([key, id]) => {
+        const button = document.getElementById(id);
+        if (button) button.className = key === tab ? activeClass : idleClass;
+    });
+
     loadFinancialStatements();
 }
 
 async function loadFinancialStatements() {
-    const start = document.getElementById('statementsStartDate')?.value;
-    const end = document.getElementById('statementsEndDate')?.value;
+    const startInput = document.getElementById('statementsStartDate');
+    const endInput = document.getElementById('statementsEndDate');
+    if (endInput && !endInput.value) {
+        endInput.value = new Date().toISOString().slice(0, 10);
+    }
+
+    const start = startInput?.value;
+    const end = endInput?.value;
     let params = '';
     if (start) params += `startDate=${encodeURIComponent(start)}&`;
     if (end) params += `endDate=${encodeURIComponent(end)}&`;
 
-    if (statementSubTab === 'tb') {
-        try {
+    const refreshButton = document.getElementById('btnRefreshStatements');
+    if (refreshButton) refreshButton.disabled = true;
+    setStatusMessage('statementsStatus', 'جارٍ تحميل التقرير المالي...');
+    try {
+        if (statementSubTab === 'tb') {
             const res = await apiFetch(`${API_URL}/Finance/TrialBalance?${params}`);
-            if (!res.ok) throw new Error();
-            const tb = await res.json();
-            renderTrialBalance(tb);
-        } catch (e) {
-            console.error(e);
-            showToast("تعذر تحميل ميزان المراجعة", "error");
-        }
-    } else {
-        try {
+            if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر تحميل ميزان المراجعة.'));
+            renderTrialBalance(await res.json());
+        } else if (statementSubTab === 'is') {
             const res = await apiFetch(`${API_URL}/Finance/IncomeStatement?${params}`);
-            if (!res.ok) throw new Error();
-            const isRep = await res.json();
-            renderIncomeStatement(isRep);
-        } catch (e) {
-            console.error(e);
-            showToast("تعذر تحميل قائمة الدخل", "error");
+            if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر تحميل قائمة الدخل.'));
+            renderIncomeStatement(await res.json());
+        } else {
+            const asOf = end || new Date().toISOString().slice(0, 10);
+            const res = await apiFetch(`${API_URL}/Finance/BalanceSheet?asOfDate=${encodeURIComponent(asOf)}`);
+            if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر تحميل الميزانية العمومية.'));
+            renderBalanceSheet(await res.json());
         }
+        setStatusMessage('statementsStatus', 'تم تحميل التقرير وفق الفترة والفرع المحددين.');
+    } catch (error) {
+        console.error(error);
+        const label = statementSubTab === 'tb' ? 'ميزان المراجعة' : statementSubTab === 'is' ? 'قائمة الدخل' : 'الميزانية العمومية';
+        setStatusMessage('statementsStatus', error.message || `تعذر تحميل ${label}.`, true);
+    } finally {
+        if (refreshButton) refreshButton.disabled = false;
     }
 }
 
 function renderTrialBalance(data) {
+    lastTrialBalance = data;
     const tbody = document.getElementById('tbTableBody');
     if (!tbody) return;
 
@@ -491,32 +1009,33 @@ function renderTrialBalance(data) {
                 <td class="p-3 font-mono font-bold text-indigo-400">${a.accountCode}</td>
                 <td class="p-3 text-white font-bold">${a.accountNameAr}</td>
                 <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] bg-slate-800 text-slate-400 font-bold">${a.accountType}</span></td>
-                <td class="p-3 text-xs font-mono">${a.openingDebit > 0 ? a.openingDebit.toFixed(2) : '-'} / ${a.openingCredit > 0 ? a.openingCredit.toFixed(2) : '-'}</td>
-                <td class="p-3 text-xs font-mono text-emerald-400">${a.periodDebit > 0 ? a.periodDebit.toFixed(2) : '-'}</td>
-                <td class="p-3 text-xs font-mono text-amber-400">${a.periodCredit > 0 ? a.periodCredit.toFixed(2) : '-'}</td>
-                <td class="p-3 text-xs font-mono font-bold ${a.endingDebit > 0 ? 'text-emerald-400' : 'text-amber-400'}">${a.endingDebit > 0 ? a.endingDebit.toFixed(2) + ' (مدين)' : a.endingCredit.toFixed(2) + ' (دائن)'}</td>
+                <td class="p-3 text-xs font-mono" dir="ltr">${a.openingDebit > 0 ? formatCurrency(a.openingDebit) : '-'} / ${a.openingCredit > 0 ? formatCurrency(a.openingCredit) : '-'}</td>
+                <td class="p-3 text-xs font-mono text-emerald-400" dir="ltr">${a.periodDebit > 0 ? formatCurrency(a.periodDebit) : '-'}</td>
+                <td class="p-3 text-xs font-mono text-amber-400" dir="ltr">${a.periodCredit > 0 ? formatCurrency(a.periodCredit) : '-'}</td>
+                <td class="p-3 text-xs font-mono font-bold ${a.endingDebit > 0 ? 'text-emerald-400' : 'text-amber-400'}" dir="ltr">${a.endingDebit > 0 ? `${formatCurrency(a.endingDebit)} (مدين)` : `${formatCurrency(a.endingCredit)} (دائن)`}</td>
             </tr>`).join('');
     }
 
-    document.getElementById('tbTotalDebit').innerText = `${data.totalDebit.toFixed(2)} ${globalSettings.currencySymbol}`;
-    document.getElementById('tbTotalCredit').innerText = `${data.totalCredit.toFixed(2)} ${globalSettings.currencySymbol}`;
+    document.getElementById('tbTotalDebit').innerText = formatCurrency(data.totalDebit);
+    document.getElementById('tbTotalCredit').innerText = formatCurrency(data.totalCredit);
     const badge = document.getElementById('tbBalancedBadge');
     if (data.isBalanced) {
         badge.className = 'px-3 py-1 rounded-xl text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5';
         badge.innerHTML = '<i class="fa-solid fa-circle-check"></i> الميزان متزن تماماً (Debit = Credit)';
     } else {
         badge.className = 'px-3 py-1 rounded-xl text-xs font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center gap-1.5';
-        badge.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> غير متزن (الفرق: ${Math.abs(data.totalDebit - data.totalCredit).toFixed(2)})`;
+        badge.textContent = `غير متزن (الفرق: ${formatCurrency(Math.abs(data.totalDebit - data.totalCredit))})`;
     }
 }
 
 function renderIncomeStatement(data) {
-    document.getElementById('isTotalRevenue').innerText = `${data.totalRevenue.toFixed(2)} ${globalSettings.currencySymbol}`;
-    document.getElementById('isTotalCogs').innerText = `${data.totalCogs.toFixed(2)} ${globalSettings.currencySymbol}`;
-    document.getElementById('isGrossProfit').innerText = `${data.grossProfit.toFixed(2)} ${globalSettings.currencySymbol}`;
+    lastIncomeStatement = data;
+    document.getElementById('isTotalRevenue').innerText = formatCurrency(data.totalRevenue);
+    document.getElementById('isTotalCogs').innerText = formatCurrency(data.totalCogs);
+    document.getElementById('isGrossProfit').innerText = formatCurrency(data.grossProfit);
     document.getElementById('isGrossMargin').innerText = `هامش مجمل الربح: ${data.grossMarginPercent}%`;
-    document.getElementById('isTotalExpenses').innerText = `${data.totalOperatingExpenses.toFixed(2)} ${globalSettings.currencySymbol}`;
-    document.getElementById('isNetIncome').innerText = `${data.netIncome.toFixed(2)} ${globalSettings.currencySymbol}`;
+    document.getElementById('isTotalExpenses').innerText = formatCurrency(data.totalOperatingExpenses);
+    document.getElementById('isNetIncome').innerText = formatCurrency(data.netIncome);
     document.getElementById('isNetMargin').innerText = `هامش صافي الربح: ${data.netProfitMarginPercent}%`;
 
     const netBox = document.getElementById('isNetBox');
@@ -528,22 +1047,66 @@ function renderIncomeStatement(data) {
     revList.innerHTML = (data.revenues && data.revenues.length) ? data.revenues.map(r => `
         <div class="flex justify-between py-2 border-b border-slate-800/60 text-xs">
             <span class="text-slate-300 font-bold">${r.accountCode} - ${r.accountName}</span>
-            <span class="font-mono text-emerald-400 font-bold">${r.amount.toFixed(2)} ${globalSettings.currencySymbol}</span>
+            <span class="font-mono text-emerald-400 font-bold" dir="ltr">${formatCurrency(r.amount)}</span>
         </div>`).join('') : '<p class="text-slate-500 text-xs py-2">لا توجد بنود إيرادات</p>';
 
     const cogsList = document.getElementById('isCogsList');
     cogsList.innerHTML = (data.costOfGoodsSold && data.costOfGoodsSold.length) ? data.costOfGoodsSold.map(c => `
         <div class="flex justify-between py-2 border-b border-slate-800/60 text-xs">
             <span class="text-slate-300 font-bold">${c.accountCode} - ${c.accountName}</span>
-            <span class="font-mono text-amber-400 font-bold">${c.amount.toFixed(2)} ${globalSettings.currencySymbol}</span>
+            <span class="font-mono text-amber-400 font-bold" dir="ltr">${formatCurrency(c.amount)}</span>
         </div>`).join('') : '<p class="text-slate-500 text-xs py-2">لا توجد تكلفة بضاعة مباعة</p>';
 
     const expList = document.getElementById('isExpenseList');
     expList.innerHTML = (data.operatingExpenses && data.operatingExpenses.length) ? data.operatingExpenses.map(e => `
         <div class="flex justify-between py-2 border-b border-slate-800/60 text-xs">
             <span class="text-slate-300 font-bold">${e.accountCode} - ${e.accountName}</span>
-            <span class="font-mono text-rose-400 font-bold">${e.amount.toFixed(2)} ${globalSettings.currencySymbol}</span>
+            <span class="font-mono text-rose-400 font-bold" dir="ltr">${formatCurrency(e.amount)}</span>
         </div>`).join('') : '<p class="text-slate-500 text-xs py-2">لا توجد مصروفات تشغيلية</p>';
+}
+
+function renderBalanceSheet(data) {
+    lastBalanceSheet = data;
+    const fmt = value => formatCurrency(value);
+
+    const setText = (id, text) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+    };
+
+    setText('bsTotalAssets', fmt(data.totalAssets));
+    setText('bsTotalLiabilities', fmt(data.totalLiabilities));
+    setText('bsTotalEquity', fmt(data.totalEquity));
+    setText('bsAsOfLabel', data.asOfDate ? String(data.asOfDate).slice(0, 10) : '');
+
+    const badge = document.getElementById('bsBalanceBadge');
+    if (badge) {
+        if (data.isBalanced) {
+            badge.className = 'px-3 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200';
+            badge.textContent = 'الميزانية متزنة (الأصول = الالتزامات + حقوق الملكية)';
+        } else {
+            badge.className = 'px-3 py-1 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200';
+            badge.textContent = `غير متزنة — الفرق: ${fmt(data.difference)}`;
+        }
+    }
+
+    const renderItems = (containerId, items, amountClass) => {
+        const container = document.getElementById(containerId);
+        if (!container) return;
+        if (!items || items.length === 0) {
+            container.innerHTML = '<p class="text-slate-500 text-xs py-2">لا توجد بنود في هذا القسم</p>';
+            return;
+        }
+        container.innerHTML = items.map(item => `
+            <div class="flex justify-between gap-3 py-2 border-b border-slate-100 text-xs">
+                <span class="text-slate-700 font-bold">${item.accountCode} - ${item.accountName}</span>
+                <span class="font-mono font-black ${amountClass}">${fmt(item.amount)}</span>
+            </div>`).join('');
+    };
+
+    renderItems('bsAssetsList', data.assets, 'text-emerald-700');
+    renderItems('bsLiabilitiesList', data.liabilities, 'text-rose-700');
+    renderItems('bsEquityList', data.equity, 'text-blue-700');
 }
 
 // =========================================================================
@@ -1448,11 +2011,12 @@ async function openCustomerCreditModal(custId) {
 async function loadProductsTable() {
     try {
         const res = await apiFetch(`${API_URL}/Products`);
-        if (!res.ok) throw new Error();
+        if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر تحميل المنتجات.'));
         globalProducts = await res.json();
         renderProducts(globalProducts);
-    } catch (e) {
-        console.error(e);
+    } catch (error) {
+        console.error(error);
+        showToast(error.message || 'تعذر تحميل المنتجات.', 'error');
     }
 }
 
@@ -1462,8 +2026,11 @@ function renderProducts(list) {
     const paged = paginate(list, 'products');
 
     if (!paged || paged.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" class="p-8 text-center text-slate-500 font-semibold">لا توجد منتجات مسجلة</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-slate-500 font-semibold">لا توجد منتجات مسجلة</td></tr>`;
     } else {
+        const canEdit = currentUserRole === 'Admin' || currentUserRole === 'Warehouse';
+        const canDelete = currentUserRole === 'Admin';
+        const canViewMargins = currentUserRole === 'Admin' || currentUserRole === 'Accountant';
         tbody.innerHTML = paged.map(p => {
             const pid = p.productID;
             const stock = p.stockQuantity || 0;
@@ -1476,14 +2043,16 @@ function renderProducts(list) {
             return `
             <tr class="hover:bg-slate-900/60 border-b border-slate-800/40">
                 <td class="p-4 font-mono font-bold text-slate-400">#${pid}</td>
-                <td class="p-4 font-mono text-indigo-400 font-bold">${p.sku}</td>
-                <td class="p-4 text-white font-bold">${p.productName}</td>
-                <td class="p-4 text-emerald-400 font-mono font-bold">${parseFloat(p.unitPrice).toFixed(2)} ${globalSettings.currencySymbol}</td>
-                <td class="p-4 text-slate-400 font-mono">${parseFloat(p.costPrice).toFixed(2)} ${globalSettings.currencySymbol}</td>
+                <td class="p-4 font-mono text-indigo-400 font-bold">${escapeHtml(p.sku)}</td>
+                <td class="p-4 text-white font-bold">${escapeHtml(p.productName)}</td>
+                <td class="p-4 text-emerald-700 font-mono font-bold" dir="ltr">${formatCurrency(p.retailPrice ?? p.unitPrice)}</td>
+                <td class="p-4 text-slate-700 font-mono" dir="ltr">${formatCurrency(p.wholesalePrice ?? p.specialPrice ?? p.unitPrice)}</td>
+                <td class="p-4 text-slate-600 font-mono" dir="ltr">${formatCurrency(p.minAllowedPrice || 0)}</td>
+                <td data-margin-only="true" style="${canViewMargins ? '' : 'display:none'}" class="p-4 text-slate-600 font-mono" dir="ltr">${formatCurrency(p.costPrice)}</td>
                 <td class="p-4">${stockBadge}</td>
                 <td class="p-4 text-center space-x-1.5 space-x-reverse">
-                    <button type="button" onclick="editProduct(${pid})" class="bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 border border-amber-500/20 px-2.5 py-1 rounded-lg text-xs font-bold">تعديل</button>
-                    <button type="button" onclick="deleteProduct(${pid})" class="bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 px-2.5 py-1 rounded-lg text-xs font-bold">حذف</button>
+                    ${canEdit ? `<button type="button" onclick="editProduct(${pid})" class="bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 border border-amber-500/20 px-2.5 py-1 rounded-lg text-xs font-bold">تعديل</button>` : '<span class="text-slate-400">قراءة فقط</span>'}
+                    ${canDelete ? `<button type="button" onclick="deleteProduct(${pid})" class="bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 border border-rose-500/20 px-2.5 py-1 rounded-lg text-xs font-bold">حذف</button>` : ''}
                 </td>
             </tr>`;
         }).join('');
@@ -1494,6 +2063,10 @@ function renderProducts(list) {
 function changeProductsPage(p) { pageState.products.current = p; renderProducts(globalProducts); }
 
 function openProductModal() {
+    if (currentUserRole !== 'Admin' && currentUserRole !== 'Warehouse') {
+        showToast('إدارة المنتجات متاحة لمدير النظام وأمين المستودع.', 'error');
+        return;
+    }
     document.getElementById('productModalTitle').innerHTML = '<i class="fa-solid fa-box text-amber-400"></i> إضافة منتج جديد';
     document.getElementById('pId').value = '';
     document.getElementById('pSku').value = '';
@@ -1506,6 +2079,10 @@ function openProductModal() {
 }
 
 function editProduct(id) {
+    if (currentUserRole !== 'Admin' && currentUserRole !== 'Warehouse') {
+        showToast('إدارة المنتجات متاحة لمدير النظام وأمين المستودع.', 'error');
+        return;
+    }
     const p = globalProducts.find(x => x.productID === id);
     if (!p) return;
     document.getElementById('productModalTitle').innerHTML = `<i class="fa-solid fa-box-open text-amber-400"></i> تعديل المنتج #${id}`;
@@ -1521,6 +2098,10 @@ function editProduct(id) {
 
 async function handleProductSubmit(e) {
     e.preventDefault();
+    if (currentUserRole !== 'Admin' && currentUserRole !== 'Warehouse') {
+        showToast('إدارة المنتجات متاحة لمدير النظام وأمين المستودع.', 'error');
+        return;
+    }
     const idVal = document.getElementById('pId').value;
     const payload = {
         sku: document.getElementById('pSku').value.trim(),
@@ -1559,6 +2140,10 @@ async function handleProductSubmit(e) {
 }
 
 async function deleteProduct(id) {
+    if (currentUserRole !== 'Admin') {
+        showToast('حذف المنتجات متاح لمدير النظام فقط.', 'error');
+        return;
+    }
     if (!confirm(`هل أنت متأكد من حذف المنتج #${id}؟`)) return;
     try {
         const res = await apiFetch(`${API_URL}/Products/${id}`, { method: 'DELETE' });
@@ -1578,11 +2163,12 @@ async function deleteProduct(id) {
 async function loadCustomersTable() {
     try {
         const res = await apiFetch(`${API_URL}/Customers`);
-        if (!res.ok) throw new Error();
+        if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر تحميل العملاء.'));
         globalCustomers = await res.json();
         renderCustomers(globalCustomers);
-    } catch (e) {
-        console.error(e);
+    } catch (error) {
+        console.error(error);
+        showToast(error.message || 'تعذر تحميل العملاء.', 'error');
     }
 }
 
@@ -1594,6 +2180,8 @@ function renderCustomers(list) {
     if (!paged || paged.length === 0) {
         tbody.innerHTML = `<tr><td colspan="8" class="p-8 text-center text-slate-500 font-semibold">لا يوجد عملاء مسجلين</td></tr>`;
     } else {
+        const canEdit = ['Admin', 'Accountant', 'Sales'].includes(currentUserRole);
+        const canDelete = currentUserRole === 'Admin';
         tbody.innerHTML = paged.map(c => `
             <tr class="hover:bg-slate-900/60 border-b border-slate-800/40">
                 <td class="p-4 font-bold text-slate-400 font-mono">#${c.customerID}</td>
@@ -1606,8 +2194,8 @@ function renderCustomers(list) {
                     <button type="button" onclick="openCustomerCreditModal(${c.customerID})" class="bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20 border border-cyan-500/20 px-2 py-1 rounded-lg text-xs font-bold" title="فحص الائتمان"><i class="fa-solid fa-chart-pie mr-1"></i> كشف الائتمان</button>
                 </td>
                 <td class="p-4 text-center space-x-1.5 space-x-reverse">
-                    <button type="button" onclick="editCustomer(${c.customerID})" class="bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 border border-purple-500/20 px-2.5 py-1 rounded-lg text-xs font-bold">تعديل</button>
-                    <button type="button" onclick="deleteCustomer(${c.customerID})" class="bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 px-2.5 py-1 rounded-lg text-xs font-bold">حذف</button>
+                    ${canEdit ? `<button type="button" onclick="editCustomer(${c.customerID})" class="bg-purple-500/10 text-purple-700 hover:bg-purple-500/20 border border-purple-500/20 px-2.5 py-1 rounded-lg text-xs font-bold">تعديل</button>` : '<span class="text-slate-400">قراءة فقط</span>'}
+                    ${canDelete ? `<button type="button" onclick="deleteCustomer(${c.customerID})" class="bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 border border-rose-500/20 px-2.5 py-1 rounded-lg text-xs font-bold">حذف</button>` : ''}
                 </td>
             </tr>`).join('');
     }
@@ -1617,6 +2205,10 @@ function renderCustomers(list) {
 function changeCustomersPage(p) { pageState.customers.current = p; renderCustomers(globalCustomers); }
 
 function openCustomerModal() {
+    if (!['Admin', 'Accountant', 'Sales'].includes(currentUserRole)) {
+        showToast('إدارة العملاء غير متاحة لدورك.', 'error');
+        return;
+    }
     document.getElementById('customerModalTitle').innerHTML = '<i class="fa-solid fa-user-tag text-purple-400"></i> إضافة عميل جديد';
     document.getElementById('cId').value = '';
     document.getElementById('cName').value = '';
@@ -1629,6 +2221,10 @@ function openCustomerModal() {
 }
 
 function editCustomer(id) {
+    if (!['Admin', 'Accountant', 'Sales'].includes(currentUserRole)) {
+        showToast('إدارة العملاء غير متاحة لدورك.', 'error');
+        return;
+    }
     const c = globalCustomers.find(x => x.customerID === id);
     if (!c) return;
     document.getElementById('customerModalTitle').innerHTML = `<i class="fa-solid fa-user-pen text-purple-400"></i> تعديل العميل #${id}`;
@@ -1644,6 +2240,10 @@ function editCustomer(id) {
 
 async function handleCustomerSubmit(e) {
     e.preventDefault();
+    if (!['Admin', 'Accountant', 'Sales'].includes(currentUserRole)) {
+        showToast('إدارة العملاء غير متاحة لدورك.', 'error');
+        return;
+    }
     const idVal = document.getElementById('cId').value;
     const payload = {
         customerName: document.getElementById('cName').value.trim(),
@@ -1682,6 +2282,10 @@ async function handleCustomerSubmit(e) {
 }
 
 async function deleteCustomer(id) {
+    if (currentUserRole !== 'Admin') {
+        showToast('حذف العملاء متاح لمدير النظام فقط.', 'error');
+        return;
+    }
     if (!confirm(`هل أنت متأكد من حذف العميل #${id}؟`)) return;
     try {
         const res = await apiFetch(`${API_URL}/Customers/${id}`, { method: 'DELETE' });
@@ -1736,12 +2340,497 @@ function exportTrialBalanceToCSV() {
 }
 
 // Warehouses, Suppliers, Purchases, HR, Audit, Settings & Dashboard loaders
-async function loadWarehousesTable() {
+async function loadWarehousesTable(loadAllAccessibleBranches = false) {
     try {
-        const res = await apiFetch(`${API_URL}/Warehouses`);
-        if (!res.ok) throw new Error();
+        const res = await apiFetch(`${API_URL}/Warehouses`, {
+            includeBranchContext: !loadAllAccessibleBranches
+        });
+        if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر تحميل المستودعات.'));
         globalWarehouses = await res.json();
-    } catch (e) {}
+        renderWarehousesTable();
+    } catch (error) {
+        console.error(error);
+        showToast(error.message || 'تعذر تحميل المستودعات.', 'error');
+    }
+}
+
+function renderWarehousesTable() {
+    const tbody = document.getElementById('warehousesTableBody');
+    if (!tbody) return;
+    if (!globalWarehouses.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-slate-500 font-semibold">لا توجد مستودعات مسجلة</td></tr>';
+        return;
+    }
+    const canManage = currentUserRole === 'Admin' || currentUserRole === 'Warehouse';
+    tbody.innerHTML = globalWarehouses.map(w => `
+        <tr class="hover:bg-slate-50 border-b border-slate-100">
+            <td class="p-4 font-mono text-slate-500">#${w.warehouseID}</td>
+            <td class="p-4 font-bold text-slate-900">${escapeHtml(w.warehouseName)}</td>
+            <td class="p-4 text-slate-600">${escapeHtml(w.location || '-')}</td>
+            <td class="p-4 text-slate-600">${escapeHtml(w.branch?.nameAr || globalBranches.find(branch => Number(branch.branchID) === Number(w.branchID))?.nameAr || (w.branchID ? `#${w.branchID}` : 'غير معيّن'))}</td>
+            <td class="p-4 text-center">
+                ${canManage ? `<button type="button" onclick="openWarehouseModal(${w.warehouseID})" class="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-lg text-xs font-bold">تعديل</button>` : '<span class="text-slate-400">قراءة فقط</span>'}
+            </td>
+        </tr>`).join('');
+}
+
+function openWarehouseModal(id = null) {
+    const warehouse = id ? globalWarehouses.find(w => Number(w.warehouseID) === Number(id)) : null;
+    const branchSelect = document.getElementById('whBranchId');
+    const branches = globalBranches.filter(branch => branch.isActive !== false);
+    const unassignedOption = warehouse?.branchID
+        ? '<option value="" disabled>غير مرتبط بفرع (للإنشاء فقط)</option>'
+        : '<option value="">غير مرتبط بفرع (اختياري للمدير)</option>';
+    branchSelect.innerHTML = unassignedOption + branches
+        .map(branch => `<option value="${branch.branchID}">${escapeHtml(branch.code)} - ${escapeHtml(branch.nameAr)}</option>`)
+        .join('');
+    branchSelect.required = currentUserRole !== 'Admin';
+    document.getElementById('warehouseModalTitle').textContent = warehouse ? 'تعديل مستودع' : 'إضافة مستودع جديد';
+    document.getElementById('whId').value = warehouse ? warehouse.warehouseID : '';
+    document.getElementById('whName').value = warehouse ? warehouse.warehouseName : '';
+    document.getElementById('whLocation').value = warehouse?.location || '';
+    const selectedBranchId = warehouse ? warehouse.branchID : currentBranchId;
+    branchSelect.value = selectedBranchId ? String(selectedBranchId) : '';
+    document.getElementById('warehouseModal').classList.remove('hidden');
+}
+
+async function handleWarehouseSubmit(event) {
+    event.preventDefault();
+    const id = document.getElementById('whId').value;
+    const payload = {
+        warehouseName: document.getElementById('whName').value.trim(),
+        location: document.getElementById('whLocation').value.trim(),
+        branchID: Number(document.getElementById('whBranchId').value) || null
+    };
+    if (!payload.warehouseName) {
+        showToast('اسم المستودع مطلوب', 'error');
+        return;
+    }
+    if (currentUserRole !== 'Admin' && !payload.branchID) {
+        showToast('يجب اختيار الفرع التابع له المستودع.', 'error');
+        return;
+    }
+    const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+    const originalButtonText = submitButton?.textContent;
+    if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.textContent = 'جارٍ الحفظ...';
+    }
+    try {
+        const res = await apiFetch(id ? `${API_URL}/Warehouses/${id}` : `${API_URL}/Warehouses`, {
+            method: id ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(id ? { warehouseID: Number(id), ...payload } : payload)
+        });
+        if (!res.ok) {
+            throw new Error(await getApiErrorMessage(res, 'تعذر حفظ المستودع.'));
+        }
+        closeModal('warehouseModal');
+        showToast('تم حفظ المستودع بنجاح', 'success');
+        await loadWarehousesTable(true);
+    } catch (error) {
+        showToast(error.message, 'error');
+    } finally {
+        if (submitButton) {
+            submitButton.disabled = false;
+            submitButton.textContent = originalButtonText || 'حفظ المستودع';
+        }
+    }
+}
+
+function updateStockMovementFields() {
+    const movementType = document.getElementById('stockMovementType')?.value || 'StockIn';
+    const sourceWrap = document.getElementById('stockSourceWarehouseWrap');
+    const destinationWrap = document.getElementById('stockDestinationWarehouseWrap');
+    const sourceSelect = document.getElementById('stockSourceWarehouse');
+    const destinationSelect = document.getElementById('stockDestinationWarehouse');
+    const needsSource = movementType !== 'StockIn';
+    const needsDestination = movementType !== 'StockOut';
+    sourceWrap?.classList.toggle('hidden', !needsSource);
+    destinationWrap?.classList.toggle('hidden', !needsDestination);
+    if (sourceSelect) sourceSelect.required = needsSource;
+    if (destinationSelect) destinationSelect.required = needsDestination;
+}
+
+function populateStockMovementSelects() {
+    const productSelect = document.getElementById('stockProductId');
+    const sourceSelect = document.getElementById('stockSourceWarehouse');
+    const destinationSelect = document.getElementById('stockDestinationWarehouse');
+    if (productSelect) {
+        productSelect.innerHTML = '<option value="">اختر الصنف</option>' + globalProducts
+            .filter(product => product.isActive !== false)
+            .map(product => `<option value="${product.productID}">${escapeHtml(product.sku)} - ${escapeHtml(product.productName)}</option>`)
+            .join('');
+    }
+    const warehouseOptions = '<option value="">اختر المستودع</option>' + stockWarehouses
+        .map(warehouse => {
+            const branchName = warehouse.branch?.nameAr ||
+                globalBranches.find(branch => Number(branch.branchID) === Number(warehouse.branchID))?.nameAr ||
+                (warehouse.branchID ? `#${warehouse.branchID}` : 'بدون فرع');
+            return `<option value="${warehouse.warehouseID}">${escapeHtml(warehouse.warehouseName)} — ${escapeHtml(branchName)}</option>`;
+        })
+        .join('');
+    if (sourceSelect) sourceSelect.innerHTML = warehouseOptions;
+    if (destinationSelect) destinationSelect.innerHTML = warehouseOptions;
+    updateStockMovementFields();
+}
+
+async function loadStockModule() {
+    setStatusMessage('stockStatus', 'جارٍ تحميل الأصناف والمستودعات وحركات المخزون...');
+    try {
+        const [productsResponse, warehousesResponse, movementsResponse] = await Promise.all([
+            apiFetch(`${API_URL}/Products`),
+            apiFetch(`${API_URL}/Warehouses`, { includeBranchContext: false }),
+            apiFetch(`${API_URL}/StockMovements?limit=100`)
+        ]);
+        if (!productsResponse.ok) throw new Error(await getApiErrorMessage(productsResponse, 'تعذر تحميل الأصناف.'));
+        if (!warehousesResponse.ok) throw new Error(await getApiErrorMessage(warehousesResponse, 'تعذر تحميل المستودعات المصرح بها.'));
+        if (!movementsResponse.ok) throw new Error(await getApiErrorMessage(movementsResponse, 'تعذر تحميل حركات المخزون.'));
+
+        globalProducts = await productsResponse.json();
+        stockWarehouses = await warehousesResponse.json();
+        globalStockMovements = await movementsResponse.json();
+        populateStockMovementSelects();
+        renderStockMovements();
+        setStatusMessage('stockStatus', `تم تحميل ${globalStockMovements.length} حركة حديثة. الفرع المحدد يطبّق على سجل الحركات.`);
+    } catch (error) {
+        console.error(error);
+        setStatusMessage('stockStatus', error.message || 'تعذر تحميل بيانات المخزون.', true);
+    }
+}
+
+function renderStockMovements() {
+    const tbody = document.getElementById('stockMovementsTableBody');
+    if (!tbody) return;
+    if (!globalStockMovements.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-slate-500">لا توجد حركات مخزون للفلاتر المحددة.</td></tr>';
+        return;
+    }
+    const movementLabels = { StockIn: 'إدخال', StockOut: 'صرف', Transfer: 'تحويل' };
+    const warehouseName = id => id
+        ? stockWarehouses.find(warehouse => Number(warehouse.warehouseID) === Number(id))?.warehouseName || `#${id}`
+        : '—';
+    tbody.innerHTML = globalStockMovements.map(movement => {
+        const product = globalProducts.find(item => Number(item.productID) === Number(movement.productID));
+        return `<tr class="border-b border-slate-200 hover:bg-slate-50">
+            <td class="p-3 font-mono">#${movement.stockMovementID}</td>
+            <td class="p-3 font-bold">${escapeHtml(product?.productName || `الصنف #${movement.productID}`)}</td>
+            <td class="p-3">${escapeHtml(movementLabels[movement.movementType] || movement.movementType)}</td>
+            <td class="p-3">${escapeHtml(warehouseName(movement.sourceWarehouseID))}</td>
+            <td class="p-3">${escapeHtml(warehouseName(movement.destinationWarehouseID))}</td>
+            <td class="p-3 font-mono" dir="ltr">${Number(movement.quantity).toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
+            <td class="p-3 font-mono">${escapeHtml(movement.reference || '—')}</td>
+            <td class="p-3 text-xs">${movement.createdAt ? new Date(movement.createdAt).toLocaleString('ar-KW') : '—'}</td>
+        </tr>`;
+    }).join('');
+}
+
+async function handleStockMovementSubmit(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!form.reportValidity()) return;
+
+    const movementType = document.getElementById('stockMovementType').value;
+    const sourceValue = document.getElementById('stockSourceWarehouse').value;
+    const destinationValue = document.getElementById('stockDestinationWarehouse').value;
+    const payload = {
+        productID: Number(document.getElementById('stockProductId').value),
+        movementType,
+        sourceWarehouseID: movementType === 'StockIn' ? null : Number(sourceValue),
+        destinationWarehouseID: movementType === 'StockOut' ? null : Number(destinationValue),
+        quantity: Number(document.getElementById('stockMovementQuantity').value),
+        reference: document.getElementById('stockMovementReference').value.trim() || null,
+        reason: document.getElementById('stockMovementReason').value.trim() || null
+    };
+    if (!Number.isInteger(payload.quantity) || payload.quantity <= 0) {
+        showToast('يجب أن تكون الكمية عدداً صحيحاً أكبر من صفر.', 'error');
+        return;
+    }
+    if (movementType === 'Transfer' && payload.sourceWarehouseID === payload.destinationWarehouseID) {
+        showToast('يجب أن يكون مستودع المصدر مختلفاً عن مستودع الوجهة.', 'error');
+        return;
+    }
+
+    const submitButton = form.querySelector('button[type="submit"]');
+    const originalButtonText = submitButton?.textContent;
+    if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.textContent = 'جارٍ تسجيل الحركة...';
+    }
+    setStatusMessage('stockStatus', 'جارٍ التحقق من الرصيد وتسجيل الحركة...');
+    try {
+        const response = await apiFetch(`${API_URL}/StockMovements`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'تعذر تسجيل حركة المخزون.'));
+        showToast('تم تسجيل حركة المخزون بنجاح.', 'success');
+        document.getElementById('stockMovementQuantity').value = '';
+        document.getElementById('stockMovementReference').value = '';
+        document.getElementById('stockMovementReason').value = '';
+        await loadStockModule();
+    } catch (error) {
+        setStatusMessage('stockStatus', error.message || 'تعذر تسجيل حركة المخزون.', true);
+        if (!/صلاحية|مصرح|Forbidden/i.test(error.message || '')) showToast(error.message || 'تعذر تسجيل الحركة.', 'error');
+    } finally {
+        if (submitButton) {
+            submitButton.disabled = false;
+            submitButton.textContent = originalButtonText || 'تسجيل الحركة';
+        }
+    }
+}
+
+async function loadPricingMatrix() {
+    setStatusMessage('pricingStatus', 'جارٍ تحميل مصفوفة الأسعار...');
+    try {
+        const [pricesResponse, productsResponse, customersResponse] = await Promise.all([
+            apiFetch(`${API_URL}/ProductPrices`),
+            apiFetch(`${API_URL}/Products`),
+            apiFetch(`${API_URL}/Customers`)
+        ]);
+        if (!pricesResponse.ok) throw new Error(await getApiErrorMessage(pricesResponse, 'تعذر تحميل مصفوفة الأسعار.'));
+        if (!productsResponse.ok) throw new Error(await getApiErrorMessage(productsResponse, 'تعذر تحميل الأصناف.'));
+        if (!customersResponse.ok) throw new Error(await getApiErrorMessage(customersResponse, 'تعذر تحميل العملاء.'));
+        globalProductPrices = await pricesResponse.json();
+        globalProducts = await productsResponse.json();
+        globalCustomers = await customersResponse.json();
+        populatePricingSelects();
+        renderPricingMatrix();
+        setStatusMessage('pricingStatus', `تم تحميل ${globalProductPrices.length} سعراً ضمن الفروع المصرح بها.`);
+    } catch (error) {
+        console.error(error);
+        setStatusMessage('pricingStatus', error.message || 'تعذر تحميل مصفوفة الأسعار.', true);
+    }
+}
+
+function populatePricingSelects() {
+    const productSelect = document.getElementById('priceProductId');
+    const customerSelect = document.getElementById('priceCustomerId');
+    const branchSelect = document.getElementById('priceBranchId');
+    const filterSelect = document.getElementById('pricingFilterBranchId');
+    if (productSelect) {
+        productSelect.innerHTML = '<option value="">اختر الصنف</option>' + globalProducts
+            .filter(product => product.isActive !== false)
+            .map(product => `<option value="${product.productID}">${escapeHtml(product.sku)} - ${escapeHtml(product.productName)}</option>`)
+            .join('');
+    }
+    if (customerSelect) {
+        customerSelect.innerHTML = '<option value="">سعر عام (بدون عميل محدد)</option>' + globalCustomers
+            .map(customer => `<option value="${customer.customerID}">${escapeHtml(customer.customerName)}</option>`)
+            .join('');
+    }
+    if (branchSelect) {
+        branchSelect.innerHTML = '<option value="">عام — جميع الفروع المصرح بها</option>' + globalBranches
+            .filter(branch => branch.isActive !== false)
+            .map(branch => `<option value="${branch.branchID}">${escapeHtml(branch.code)} - ${escapeHtml(branch.nameAr)}</option>`)
+            .join('');
+        branchSelect.value = currentBranchId ? String(currentBranchId) : '';
+    }
+    if (filterSelect) {
+        const previousValue = filterSelect.value;
+        const activeBranches = globalBranches.filter(branch => branch.isActive !== false);
+        filterSelect.innerHTML = '<option value="">كل النطاقات المصرح بها</option>' + activeBranches
+            .map(branch => `<option value="${branch.branchID}">${escapeHtml(branch.code)} - ${escapeHtml(branch.nameAr)}</option>`)
+            .join('');
+        const canPreservePrevious = pricingFilterInitialized && Array.from(filterSelect.options).some(option => option.value === previousValue);
+        filterSelect.value = canPreservePrevious
+            ? previousValue
+            : currentBranchId ? String(currentBranchId) : '';
+        pricingFilterInitialized = true;
+    }
+}
+
+function renderPricingMatrix() {
+    const tbody = document.getElementById('pricingMatrixTableBody');
+    if (!tbody) return;
+    const filterBranchId = Number(document.getElementById('pricingFilterBranchId')?.value) || null;
+    const visiblePrices = globalProductPrices.filter(price =>
+        !filterBranchId || !price.branchID || Number(price.branchID) === filterBranchId);
+    if (!visiblePrices.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-slate-500">لا توجد أسعار مخصصة. يمكن استخدام السعر الأساسي للصنف.</td></tr>';
+        return;
+    }
+    const canManage = currentUserRole === 'Admin';
+    const tierNames = { Retail: 'تجزئة', Wholesale: 'جملة', Special: 'خاص', Custom: 'مخصص' };
+    tbody.innerHTML = visiblePrices.map(price => {
+        const product = globalProducts.find(item => Number(item.productID) === Number(price.productID));
+        const customer = globalCustomers.find(item => Number(item.customerID) === Number(price.customerID));
+        const branch = globalBranches.find(item => Number(item.branchID) === Number(price.branchID));
+        return `<tr class="border-b border-slate-200 hover:bg-slate-50">
+            <td class="p-3 font-bold">${escapeHtml(product?.productName || `الصنف #${price.productID}`)}</td>
+            <td class="p-3">${escapeHtml(tierNames[price.priceTier] || price.priceTier)}</td>
+            <td class="p-3">${escapeHtml(customer?.customerName || (price.customerID ? `العميل #${price.customerID}` : 'سعر عام'))}</td>
+            <td class="p-3">${escapeHtml(branch?.nameAr || (price.branchID ? `الفرع #${price.branchID}` : 'كل الفروع'))}</td>
+            <td class="p-3 font-mono font-bold" dir="ltr">${formatCurrency(price.unitPrice, price.currencyCode)}</td>
+            <td class="p-3 font-mono">${escapeHtml(price.currencyCode)}</td>
+            <td class="p-3">${price.isActive ? 'نشط' : 'غير نشط'}</td>
+            <td class="p-3 text-center">${canManage ? `<button type="button" onclick="editProductPrice(${price.productPriceID})" class="text-blue-700 font-bold px-2">تعديل</button><button type="button" onclick="deleteProductPrice(${price.productPriceID})" class="text-rose-700 font-bold px-2">حذف</button>` : 'قراءة فقط'}</td>
+        </tr>`;
+    }).join('');
+}
+
+function editProductPrice(id) {
+    if (currentUserRole !== 'Admin') {
+        showToast('إدارة مصفوفة الأسعار متاحة لمدير النظام فقط.', 'error');
+        return;
+    }
+    const price = globalProductPrices.find(item => Number(item.productPriceID) === Number(id));
+    if (!price) return;
+    document.getElementById('priceId').value = price.productPriceID;
+    document.getElementById('priceProductId').value = String(price.productID);
+    document.getElementById('priceCustomerId').value = price.customerID ? String(price.customerID) : '';
+    document.getElementById('priceBranchId').value = price.branchID ? String(price.branchID) : '';
+    document.getElementById('priceTier').value = price.priceTier;
+    document.getElementById('priceCurrency').value = price.currencyCode;
+    document.getElementById('priceUnitPrice').value = price.unitPrice;
+    document.getElementById('priceIsActive').checked = price.isActive;
+    document.getElementById('btnSaveProductPrice').textContent = 'تحديث السعر';
+    document.getElementById('priceProductId').focus();
+}
+
+async function handleProductPriceSubmit(event) {
+    event.preventDefault();
+    if (currentUserRole !== 'Admin') {
+        showToast('إدارة مصفوفة الأسعار متاحة لمدير النظام فقط.', 'error');
+        return;
+    }
+    const form = event.currentTarget;
+    if (!form.reportValidity()) return;
+    const id = document.getElementById('priceId').value;
+    const payload = {
+        productID: Number(document.getElementById('priceProductId').value),
+        customerID: Number(document.getElementById('priceCustomerId').value) || null,
+        branchID: Number(document.getElementById('priceBranchId').value) || null,
+        priceTier: document.getElementById('priceTier').value,
+        currencyCode: document.getElementById('priceCurrency').value.trim().toUpperCase(),
+        unitPrice: Number(document.getElementById('priceUnitPrice').value),
+        isActive: document.getElementById('priceIsActive').checked
+    };
+    const submitButton = document.getElementById('btnSaveProductPrice');
+    const originalButtonText = submitButton.textContent;
+    submitButton.disabled = true;
+    submitButton.textContent = 'جارٍ الحفظ...';
+    setStatusMessage('pricingStatus', 'جارٍ حفظ السعر والتحقق من عدم تكراره...');
+    try {
+        const response = await apiFetch(`${API_URL}/ProductPrices${id ? `/${id}` : ''}`, {
+            method: id ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            includeBranchContext: false
+        });
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'تعذر حفظ السعر.'));
+        form.reset();
+        document.getElementById('priceId').value = '';
+        document.getElementById('priceIsActive').checked = true;
+        document.getElementById('btnSaveProductPrice').textContent = 'إضافة السعر';
+        const filterSelect = document.getElementById('pricingFilterBranchId');
+        if (filterSelect) {
+            filterSelect.value = payload.branchID ? String(payload.branchID) : '';
+            pricingFilterInitialized = true;
+        }
+        showToast(id ? 'تم تحديث السعر بنجاح.' : 'تمت إضافة السعر بنجاح.', 'success');
+        await loadPricingMatrix();
+    } catch (error) {
+        setStatusMessage('pricingStatus', error.message || 'تعذر حفظ السعر.', true);
+        if (!/صلاحية|مصرح|Forbidden/i.test(error.message || '')) showToast(error.message || 'تعذر حفظ السعر.', 'error');
+    } finally {
+        submitButton.disabled = false;
+        submitButton.textContent = document.getElementById('priceId').value ? originalButtonText : 'إضافة السعر';
+    }
+}
+
+async function deleteProductPrice(id) {
+    if (currentUserRole !== 'Admin') {
+        showToast('إدارة مصفوفة الأسعار متاحة لمدير النظام فقط.', 'error');
+        return;
+    }
+    if (!confirm('هل تريد حذف هذا السعر من مصفوفة الأسعار؟')) return;
+    try {
+        const response = await apiFetch(`${API_URL}/ProductPrices/${id}`, { method: 'DELETE', includeBranchContext: false });
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'تعذر حذف السعر.'));
+        showToast('تم حذف السعر.', 'success');
+        await loadPricingMatrix();
+    } catch (error) {
+        setStatusMessage('pricingStatus', error.message || 'تعذر حذف السعر.', true);
+        if (!/صلاحية|مصرح|Forbidden/i.test(error.message || '')) showToast(error.message || 'تعذر حذف السعر.', 'error');
+    }
+}
+
+async function loadFinanceForecast() {
+    const historyMonths = Number(document.getElementById('forecastHistoryMonths')?.value || 12);
+    const forecastMonths = Number(document.getElementById('forecastMonths')?.value || 3);
+    if (!Number.isInteger(historyMonths) || historyMonths < 1 || historyMonths > 36 ||
+        !Number.isInteger(forecastMonths) || forecastMonths < 1 || forecastMonths > 12) {
+        setStatusMessage('forecastStatus', 'الفترة التاريخية من 1 إلى 36 شهراً والتوقع من 1 إلى 12 شهراً.', true);
+        return;
+    }
+    const button = document.getElementById('btnLoadForecast');
+    if (button) button.disabled = true;
+    setStatusMessage('forecastStatus', 'جارٍ تحميل البيانات التاريخية وحساب التوقعات...');
+    try {
+        const params = new URLSearchParams({ historyMonths: String(historyMonths), forecastMonths: String(forecastMonths) });
+        const response = await apiFetch(`${API_URL}/Finance/Forecast?${params}`);
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'تعذر تحميل التوقعات المالية.'));
+        const forecast = await response.json();
+        renderFinanceForecast(forecast);
+        const methodNames = { LinearTrend: 'اتجاه خطي تاريخي', HistoricalAverage: 'متوسط تاريخي', NoHistory: 'لا توجد بيانات تاريخية كافية' };
+        const branch = currentBranchId ? globalBranches.find(item => Number(item.branchID) === Number(currentBranchId))?.nameAr : 'كل الفروع المصرح بها';
+        setStatusMessage('forecastStatus', `${methodNames[forecast.method] || forecast.method} — أشهر مرصودة: ${forecast.observedMonths} — الفرع: ${branch || `#${currentBranchId}`}`);
+    } catch (error) {
+        console.error(error);
+        setStatusMessage('forecastStatus', error.message || 'تعذر تحميل التوقعات المالية.', true);
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+function renderFinanceForecast(data) {
+    const tbody = document.getElementById('forecastTableBody');
+    if (tbody) {
+        const rows = [
+            ...(data.historical || []).map(item => ({ ...item, category: 'فعلي' })),
+            ...(data.forecast || []).map(item => ({ ...item, category: 'متوقع' }))
+        ];
+        tbody.innerHTML = rows.length ? rows.map(item => `
+            <tr class="border-b border-slate-200 ${item.category === 'متوقع' ? 'bg-indigo-50/60' : ''}">
+                <td class="p-3 font-mono">${escapeHtml(item.month)}</td>
+                <td class="p-3">${item.category}</td>
+                <td class="p-3 font-mono text-emerald-700" dir="ltr">${formatCurrency(item.revenue)}</td>
+                <td class="p-3 font-mono text-rose-700" dir="ltr">${formatCurrency(item.expenses)}</td>
+                <td class="p-3 font-mono font-bold ${item.netProfit >= 0 ? 'text-blue-700' : 'text-rose-700'}" dir="ltr">${formatCurrency(item.netProfit)}</td>
+            </tr>`).join('') : '<tr><td colspan="5" class="p-6 text-center text-slate-500">لا توجد بيانات للفترة المحددة.</td></tr>';
+    }
+    const methodNames = { LinearTrend: 'اتجاه خطي تاريخي', HistoricalAverage: 'متوسط تاريخي', NoHistory: 'لا توجد بيانات تاريخية كافية' };
+    const method = document.getElementById('forecastMethod');
+    if (method) method.textContent = methodNames[data.method] || data.method || '—';
+    const chart = document.getElementById('financeForecastChart');
+    if (!chart || typeof Chart === 'undefined') return;
+    if (forecastChartInst) forecastChartInst.destroy();
+
+    const historical = data.historical || [];
+    const projection = data.forecast || [];
+    const labels = [...historical, ...projection].map(item => item.month);
+    const values = (field, list) => list.map(item => Number(item[field]) || 0);
+    const emptyValues = count => Array(count).fill(null);
+    const datasets = [
+        { label: 'الإيرادات الفعلية', data: [...values('revenue', historical), ...emptyValues(projection.length)], borderColor: '#059669', backgroundColor: '#059669', tension: 0.25 },
+        { label: 'الإيرادات المتوقعة', data: [...emptyValues(historical.length), ...values('revenue', projection)], borderColor: '#059669', backgroundColor: '#059669', borderDash: [6, 4], tension: 0.25 },
+        { label: 'المصروفات الفعلية', data: [...values('expenses', historical), ...emptyValues(projection.length)], borderColor: '#e11d48', backgroundColor: '#e11d48', tension: 0.25 },
+        { label: 'المصروفات المتوقعة', data: [...emptyValues(historical.length), ...values('expenses', projection)], borderColor: '#e11d48', backgroundColor: '#e11d48', borderDash: [6, 4], tension: 0.25 },
+        { label: 'صافي الربح المتوقع', data: [...emptyValues(historical.length), ...values('netProfit', projection)], borderColor: '#4f46e5', backgroundColor: '#4f46e5', borderDash: [6, 4], tension: 0.25 }
+    ];
+    forecastChartInst = new Chart(chart.getContext('2d'), {
+        type: 'line',
+        data: { labels, datasets },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { intersect: false, mode: 'index' },
+            plugins: { legend: { position: 'bottom', labels: { font: { family: 'Cairo' } } } },
+            scales: { y: { ticks: { callback: value => Number(value).toLocaleString('en-US') } } }
+        }
+    });
 }
 
 async function loadCostCenters() {
@@ -1749,7 +2838,166 @@ async function loadCostCenters() {
         const res = await apiFetch(`${API_URL}/CostCenters`);
         if (!res.ok) throw new Error();
         globalCostCenters = await res.json();
-    } catch (e) {}
+        renderCostCenters(globalCostCenters);
+    } catch (e) {
+        console.error(e);
+        showToast('تعذر تحميل مراكز التكلفة', 'error');
+    }
+}
+
+function renderCostCenters(list) {
+    const tbody = document.getElementById('costCentersTableBody');
+    if (!tbody) return;
+    if (!list || list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-slate-500 font-semibold">لا توجد مراكز تكلفة مسجلة</td></tr>';
+        return;
+    }
+    tbody.innerHTML = list.map(cc => `
+        <tr class="hover:bg-slate-50 border-b border-slate-100">
+            <td class="p-4 font-mono text-slate-500">#${cc.costCenterID}</td>
+            <td class="p-4 font-mono font-bold text-blue-700">${cc.code}</td>
+            <td class="p-4 font-bold text-slate-900">${cc.name}</td>
+            <td class="p-4">
+                <span class="px-2 py-0.5 rounded text-[10px] font-bold ${cc.isActive ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">${cc.isActive ? 'نشط' : 'معطل'}</span>
+            </td>
+            <td class="p-4 text-center">
+                <button type="button" onclick="openCostCenterModal(${cc.costCenterID})" class="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-lg text-xs font-bold">تعديل</button>
+            </td>
+        </tr>`).join('');
+}
+
+function openCostCenterModal(id = null) {
+    const cc = id ? globalCostCenters.find(c => Number(c.costCenterID) === Number(id)) : null;
+    document.getElementById('ccModalTitle').textContent = cc ? 'تعديل مركز تكلفة' : 'إضافة مركز تكلفة';
+    document.getElementById('ccId').value = cc ? cc.costCenterID : '';
+    document.getElementById('ccCode').value = cc ? cc.code : '';
+    document.getElementById('ccName').value = cc ? cc.name : '';
+    document.getElementById('ccIsActive').checked = cc ? !!cc.isActive : true;
+    document.getElementById('costCenterModal').classList.remove('hidden');
+}
+
+async function handleCostCenterSubmit(event) {
+    event.preventDefault();
+    const id = document.getElementById('ccId').value;
+    const payload = {
+        costCenterID: id ? Number(id) : 0,
+        code: document.getElementById('ccCode').value.trim(),
+        name: document.getElementById('ccName').value.trim(),
+        isActive: document.getElementById('ccIsActive').checked
+    };
+    if (!payload.code || !payload.name) {
+        showToast('كود واسم مركز التكلفة مطلوبان', 'error');
+        return;
+    }
+    try {
+        const res = await apiFetch(id ? `${API_URL}/CostCenters/${id}` : `${API_URL}/CostCenters`, {
+            method: id ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.message || 'تعذر حفظ مركز التكلفة');
+        }
+        closeModal('costCenterModal');
+        showToast('تم حفظ مركز التكلفة بنجاح', 'success');
+        await loadCostCenters();
+    } catch (error) {
+        showToast(error.message, 'error');
+    }
+}
+
+async function loadUsersTable() {
+    try {
+        const res = await apiFetch(`${API_URL}/Users`);
+        if (!res.ok) throw new Error();
+        globalUsers = await res.json();
+        renderUsersTable();
+    } catch (e) {
+        console.error(e);
+        showToast('تعذر تحميل المستخدمين', 'error');
+    }
+}
+
+function renderUsersTable() {
+    const tbody = document.getElementById('usersTableBody');
+    if (!tbody) return;
+    if (!globalUsers.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-slate-500 font-semibold">لا يوجد مستخدمون</td></tr>';
+        return;
+    }
+    tbody.innerHTML = globalUsers.map(user => `
+        <tr class="hover:bg-slate-50 border-b border-slate-100">
+            <td class="p-4 font-mono text-slate-500">#${user.id}</td>
+            <td class="p-4 font-mono font-bold text-blue-700">${user.username}</td>
+            <td class="p-4 text-slate-600 font-mono text-xs">${user.email || '-'}</td>
+            <td class="p-4 font-bold text-slate-900">${user.fullName}</td>
+            <td class="p-4"><span class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">${user.role}</span></td>
+            <td class="p-4"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${user.isActive ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">${user.isActive ? 'نشط' : 'معطل'}</span></td>
+            <td class="p-4 text-slate-500 text-xs">${user.createdAt ? String(user.createdAt).slice(0, 10) : '-'}</td>
+            <td class="p-4 text-center">
+                <button type="button" onclick="openUserModal(${user.id})" class="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-lg text-xs font-bold">تعديل</button>
+            </td>
+        </tr>`).join('');
+}
+
+function openUserModal(id = null) {
+    const user = id ? globalUsers.find(u => Number(u.id) === Number(id)) : null;
+    document.getElementById('userModalTitle').textContent = user ? 'تعديل بيانات المستخدم' : 'إضافة مستخدم جديد';
+    document.getElementById('uId').value = user ? user.id : '';
+    const usernameInput = document.getElementById('uUsername');
+    usernameInput.value = user ? user.username : '';
+    usernameInput.disabled = !!user;
+    document.getElementById('uEmail').value = user?.email || '';
+    document.getElementById('uFullName').value = user?.fullName || '';
+    document.getElementById('uRole').value = user?.role || 'User';
+    document.getElementById('uIsActive').checked = user ? !!user.isActive : true;
+    const passwordInput = document.getElementById('uPassword');
+    passwordInput.value = '';
+    passwordInput.required = !user;
+    document.getElementById('uPasswordHint').textContent = user ? '(اتركها فارغة للإبقاء على كلمة المرور الحالية)' : '(6 أحرف فأكثر)';
+    document.getElementById('userModal').classList.remove('hidden');
+}
+
+async function handleUserSubmit(event) {
+    event.preventDefault();
+    const id = document.getElementById('uId').value;
+    const password = document.getElementById('uPassword').value;
+    const basePayload = {
+        fullName: document.getElementById('uFullName').value.trim(),
+        email: document.getElementById('uEmail').value.trim() || null,
+        role: document.getElementById('uRole').value,
+        isActive: document.getElementById('uIsActive').checked
+    };
+    const payload = id
+        ? { ...basePayload, password: password || null }
+        : {
+            ...basePayload,
+            username: document.getElementById('uUsername').value.trim(),
+            password
+        };
+
+    if (!id && (!payload.username || !payload.password || !payload.fullName)) {
+        showToast('اسم المستخدم والاسم الكامل وكلمة المرور مطلوبة', 'error');
+        return;
+    }
+
+    try {
+        const res = await apiFetch(id ? `${API_URL}/Users/${id}` : `${API_URL}/Users`, {
+            method: id ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.message || 'تعذر حفظ المستخدم');
+        }
+        closeModal('userModal');
+        showToast('تم حفظ المستخدم بنجاح', 'success');
+        await loadUsersTable();
+    } catch (error) {
+        showToast(error.message, 'error');
+    }
 }
 
 async function loadSuppliersTable() {
@@ -1769,23 +3017,29 @@ async function loadPurchasesTable() {
 }
 
 async function loadFinanceData() {
+    if (currentUserRole !== 'Admin' && currentUserRole !== 'Accountant') return;
     try {
         const res = await apiFetch(`${API_URL}/Finance/Entries`);
-        if (res.ok) {
-            globalJournalEntries = await res.json();
-            renderJournalEntries(globalJournalEntries);
-        }
-        const sumRes = await apiFetch(`${API_URL}/Finance/Summary`);
-        if (sumRes.ok) {
+        if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر تحميل القيود اليومية.'));
+        globalJournalEntries = await res.json();
+        renderJournalEntries(globalJournalEntries);
+
+        if (currentUserRole === 'Admin') {
+            const sumRes = await apiFetch(`${API_URL}/Finance/Summary`);
+            if (!sumRes.ok) throw new Error(await getApiErrorMessage(sumRes, 'تعذر تحميل الملخص المالي.'));
             const sum = await sumRes.json();
-            document.getElementById('financeTotalRevenue').innerText = `${sum.totalSalesRevenue.toFixed(2)} ${globalSettings.currencySymbol}`;
-            document.getElementById('financeTotalPurchases').innerText = `${sum.totalPurchaseCosts.toFixed(2)} ${globalSettings.currencySymbol}`;
-            document.getElementById('financeTotalExpenses').innerText = `${sum.generalExpenses.toFixed(2)} ${globalSettings.currencySymbol}`;
-            document.getElementById('financeNetProfit').innerText = `${sum.netProfit.toFixed(2)} ${globalSettings.currencySymbol}`;
-            document.getElementById('financeMarginPercent').innerText = `${sum.profitMarginPercent}%`;
+            document.getElementById('financeTotalRevenue')?.replaceChildren(document.createTextNode(formatCurrency(sum.totalSalesRevenue)));
+            document.getElementById('financeTotalPurchases')?.replaceChildren(document.createTextNode(formatCurrency(sum.totalPurchaseCosts)));
+            document.getElementById('financeTotalExpenses')?.replaceChildren(document.createTextNode(formatCurrency(sum.generalExpenses)));
+            document.getElementById('financeNetProfit')?.replaceChildren(document.createTextNode(formatCurrency(sum.netProfit)));
+            const margin = document.getElementById('financeMarginPercent');
+            if (margin) margin.innerText = `${sum.profitMarginPercent}%`;
             renderFinanceCharts(sum);
         }
-    } catch (e) {}
+    } catch (error) {
+        console.error(error);
+        showToast(error.message || 'تعذر تحميل البيانات المالية.', 'error');
+    }
 }
 
 function renderJournalEntries(list) {
@@ -1802,7 +3056,7 @@ function renderJournalEntries(list) {
                 <td class="p-3 text-slate-400 text-xs font-mono">${j.transactionDate ? j.transactionDate.slice(0, 10) : '-'}</td>
                 <td class="p-3 text-white font-bold">${j.description}</td>
                 <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] bg-slate-800 text-slate-300 font-bold">${j.type}</span></td>
-                <td class="p-3 font-mono font-black text-emerald-400">${parseFloat(j.amount).toFixed(2)} ${globalSettings.currencySymbol}</td>
+                <td class="p-3 font-mono font-black text-emerald-400" dir="ltr">${formatCurrency(j.amount)}</td>
                 <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${j.status === 'Reversed' ? 'bg-rose-500/20 text-rose-400' : 'bg-emerald-500/20 text-emerald-400'}">${j.status || 'Posted'}</span></td>
                 <td class="p-3 text-center">
                     <button type="button" onclick="viewVoucherDetails(${j.entryID})" class="bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20 border border-indigo-500/20 px-2.5 py-1 rounded-lg text-xs font-bold" title="عرض أطراف القيد"><i class="fa-solid fa-list-check mr-1"></i> التفاصيل</button>
@@ -1858,23 +3112,137 @@ async function loadSettings() {
         if (res.ok) {
             const data = await res.json();
             if (data && data.companyName) globalSettings = data;
+
+            const fields = {
+                setCompanyName: globalSettings.companyName,
+                setCurrencySymbol: globalSettings.currencySymbol,
+                setTaxNumber: globalSettings.taxNumber,
+                setCommercialRegister: globalSettings.commercialRegister,
+                setPhone: globalSettings.phone,
+                setEmail: globalSettings.email,
+                setAddress: globalSettings.address,
+                setLogoUrl: globalSettings.companyLogoUrl
+            };
+            Object.entries(fields).forEach(([id, value]) => {
+                const el = document.getElementById(id);
+                if (el && value !== undefined && value !== null) el.value = value;
+            });
+
+            const companyName = document.getElementById('topbarCompanyName');
+            if (companyName && globalSettings.companyName) companyName.textContent = globalSettings.companyName;
         }
-    } catch (e) {}
+    } catch (e) {
+        console.error(e);
+    }
+}
+
+async function handleSettingsSubmit(event) {
+    event.preventDefault();
+    const payload = {
+        companyName: document.getElementById('setCompanyName').value.trim(),
+        currencySymbol: document.getElementById('setCurrencySymbol').value.trim(),
+        taxNumber: document.getElementById('setTaxNumber').value.trim(),
+        commercialRegister: document.getElementById('setCommercialRegister').value.trim(),
+        phone: document.getElementById('setPhone').value.trim(),
+        email: document.getElementById('setEmail').value.trim(),
+        address: document.getElementById('setAddress').value.trim(),
+        companyLogoUrl: document.getElementById('setLogoUrl').value.trim()
+    };
+    try {
+        const res = await apiFetch(`${API_URL}/Settings`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.message || 'تعذر حفظ الإعدادات');
+        }
+        globalSettings = { ...globalSettings, ...payload };
+        showToast('تم حفظ الإعدادات بنجاح', 'success');
+    } catch (error) {
+        showToast(error.message, 'error');
+    }
 }
 
 async function loadDashboardData() {
-    await Promise.all([
+    const requests = [
         loadSettings(),
         loadProductsTable(),
         loadCustomersTable(),
-        loadWarehousesTable(),
-        loadCostCenters(),
-        loadInvoicesTable(),
-        loadFinanceData()
+        loadInvoicesTable()
+    ];
+    if (['Admin', 'Accountant', 'Sales', 'Warehouse'].includes(currentUserRole)) requests.push(loadWarehousesTable());
+    if (currentUserRole === 'Admin' || currentUserRole === 'Accountant') requests.push(loadCostCenters());
+    if (currentUserRole === 'Admin' || currentUserRole === 'Accountant') requests.push(loadFinanceData());
+    await Promise.all(requests);
+}
+
+function exportCurrentStatementToCSV() {
+    if (statementSubTab === 'tb') {
+        exportTrialBalanceToCSV();
+        return;
+    }
+
+    if (statementSubTab === 'is' && lastIncomeStatement) {
+        const data = lastIncomeStatement;
+        const rows = [];
+        (data.revenues || []).forEach(r => rows.push(['إيراد', r.accountCode, r.accountName, r.amount]));
+        (data.costOfGoodsSold || []).forEach(r => rows.push(['تكلفة البضاعة المباعة', r.accountCode, r.accountName, r.amount]));
+        (data.operatingExpenses || []).forEach(r => rows.push(['مصروف تشغيلي', r.accountCode, r.accountName, r.amount]));
+        rows.push(['الإجمالي', '', 'صافي الدخل', data.netIncome]);
+        exportToCsv('قائمة_الدخل', ['القسم', 'كود الحساب', 'اسم الحساب', 'المبلغ'], rows);
+        return;
+    }
+
+    if (statementSubTab === 'bs' && lastBalanceSheet) {
+        const data = lastBalanceSheet;
+        const rows = [];
+        (data.assets || []).forEach(r => rows.push(['الأصول', r.accountCode, r.accountName, r.amount]));
+        (data.liabilities || []).forEach(r => rows.push(['الالتزامات', r.accountCode, r.accountName, r.amount]));
+        (data.equity || []).forEach(r => rows.push(['حقوق الملكية', r.accountCode, r.accountName, r.amount]));
+        rows.push(['الإجمالي', '', 'إجمالي الأصول', data.totalAssets]);
+        rows.push(['الإجمالي', '', 'إجمالي الالتزامات وحقوق الملكية', data.totalLiabilitiesAndEquity]);
+        exportToCsv('الميزانية_العمومية', ['القسم', 'كود الحساب', 'اسم الحساب', 'المبلغ'], rows);
+    }
+}
+
+function printFinancialStatement() {
+    window.print();
+}
+
+function exportJournalEntriesToCSV() {
+    const headers = ['رقم القيد', 'التاريخ', 'البيان', 'النوع', 'المبلغ', 'الحالة', 'المرجع'];
+    const rows = globalJournalEntries.map(entry => [
+        entry.entryNumber || entry.entryID,
+        entry.transactionDate ? String(entry.transactionDate).slice(0, 10) : '',
+        entry.description,
+        entry.type,
+        entry.amount,
+        entry.status,
+        entry.referenceNumber || ''
     ]);
+    exportToCsv('دفتر_اليومية', headers, rows);
+}
+
+function exportAuditLogsToCSV() {
+    const headers = ['#', 'الإجراء', 'الكيان', 'المعرّف', 'التاريخ', 'المنفذ', 'التفاصيل'];
+    const rows = globalAuditLogs.map(log => [
+        log.logID, log.action, log.entityName, log.entityID,
+        log.timestamp ? new Date(log.timestamp).toLocaleString('ar-EG') : '',
+        log.performedBy, log.details || ''
+    ]);
+    exportToCsv('سجل_التدقيق', headers, rows);
+}
+
+function printCurrentInvoice() {
+    window.print();
+}
+
+function closePrintModal() {
+    document.getElementById('invoicePrintModal')?.classList.add('hidden');
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
-    setAppRole(currentUserRole);
-    await loadDashboardData();
+    await restoreSession();
 });

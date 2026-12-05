@@ -14,15 +14,18 @@ namespace EnterpriseERP.API.Controllers
         private readonly AppDbContext _context;
         private readonly IPasswordHasher<AppUser> _passwordHasher;
         private readonly AuthTokenService _tokenService;
+        private readonly ILogger<AuthController> _logger;
 
         public AuthController(
             AppDbContext context,
             IPasswordHasher<AppUser> passwordHasher,
-            AuthTokenService tokenService)
+            AuthTokenService tokenService,
+            ILogger<AuthController> logger)
         {
             _context = context;
             _passwordHasher = passwordHasher;
             _tokenService = tokenService;
+            _logger = logger;
         }
 
         // POST: api/auth/login
@@ -35,9 +38,11 @@ namespace EnterpriseERP.API.Controllers
                 return BadRequest(new { message = "اسم المستخدم وكلمة المرور مطلوبان." });
             }
 
-            var normalizedUsername = request.Username.Trim().ToLower();
+            var normalizedLogin = request.Username.Trim().ToLowerInvariant();
             var user = await _context.AppUsers
-                .FirstOrDefaultAsync(u => u.Username.ToLower() == normalizedUsername);
+                .FirstOrDefaultAsync(u =>
+                    u.Username.ToLower() == normalizedLogin ||
+                    (u.Email != null && u.Email.ToLower() == normalizedLogin));
 
             if (user == null)
             {
@@ -49,7 +54,19 @@ namespace EnterpriseERP.API.Controllers
                 return StatusCode(StatusCodes.Status403Forbidden, new { message = "هذا الحساب معطل. يرجى التواصل مع مدير النظام." });
             }
 
-            var verifyResult = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
+            PasswordVerificationResult verifyResult;
+            try
+            {
+                verifyResult = string.IsNullOrWhiteSpace(user.PasswordHash)
+                    ? PasswordVerificationResult.Failed
+                    : _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
+            }
+            catch (FormatException ex)
+            {
+                _logger.LogError(ex, "Invalid password hash for user {UserId}", user.Id);
+                return Unauthorized(new { message = "بيانات الدخول غير صحيحة." });
+            }
+
             if (verifyResult == PasswordVerificationResult.Failed)
             {
                 return Unauthorized(new { message = "بيانات الدخول غير صحيحة." });
@@ -81,6 +98,7 @@ namespace EnterpriseERP.API.Controllers
                 {
                     id = user.Id,
                     username = user.Username,
+                    email = user.Email,
                     fullName = user.FullName,
                     role = user.Role,
                     isActive = user.IsActive,
@@ -91,47 +109,40 @@ namespace EnterpriseERP.API.Controllers
 
         // GET: api/auth/me
         [HttpGet("me")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Sales, ErpRoles.Warehouse, ErpRoles.User)]
         public async Task<IActionResult> GetCurrentProfile()
         {
             var userId = ErpRoles.ResolveUserId(HttpContext);
-            if (userId.HasValue)
+            if (!userId.HasValue)
             {
-                var user = await _context.AppUsers.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value);
-                if (user != null)
-                {
-                    return Ok(new
-                    {
-                        authenticated = true,
-                        user = new
-                        {
-                            id = user.Id,
-                            username = user.Username,
-                            fullName = user.FullName,
-                            role = user.Role,
-                            isActive = user.IsActive,
-                            createdAt = user.CreatedAt
-                        }
-                    });
-                }
+                return Unauthorized(new { code = "AUTH_REQUIRED", message = "جلسة الدخول غير صالحة. يرجى تسجيل الدخول مرة أخرى." });
             }
 
-            var resolvedRole = ErpRoles.ResolveRole(HttpContext);
+            var user = await _context.AppUsers.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value);
+            if (user == null || !user.IsActive)
+            {
+                return Unauthorized(new { code = "ACCOUNT_INACTIVE", message = "الحساب غير موجود أو معطل." });
+            }
+
             return Ok(new
             {
-                authenticated = HttpContext.User?.Identity?.IsAuthenticated == true,
+                authenticated = true,
                 user = new
                 {
-                    id = 0,
-                    username = resolvedRole.ToLowerInvariant(),
-                    fullName = ErpRoles.ResolveActorName(HttpContext),
-                    role = resolvedRole,
-                    isActive = true
+                    id = user.Id,
+                    username = user.Username,
+                    email = user.Email,
+                    fullName = user.FullName,
+                    role = user.Role,
+                    isActive = user.IsActive,
+                    createdAt = user.CreatedAt
                 }
             });
         }
 
         // GET: api/auth/salesmen - Active users available for Salesman attribution in POS/Invoices
         [HttpGet("salesmen")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Sales, ErpRoles.Warehouse, ErpRoles.User)]
         public async Task<IActionResult> GetActiveSalesmen()
         {
             var users = await _context.AppUsers

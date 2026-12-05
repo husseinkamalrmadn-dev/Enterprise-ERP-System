@@ -7,13 +7,16 @@ namespace EnterpriseERP.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
     public class PayrollController : ControllerBase
     {
         private readonly AppDbContext _context;
+        private readonly IAccountingService _accountingService;
 
-        public PayrollController(AppDbContext context)
+        public PayrollController(AppDbContext context, IAccountingService accountingService)
         {
             _context = context;
+            _accountingService = accountingService;
         }
 
         // 1. GET: api/Payroll
@@ -149,6 +152,16 @@ namespace EnterpriseERP.API.Controllers
             var deductions = req.Deductions < 0 ? 0m : req.Deductions;
             var netSalary = (baseSalary + bonus) - deductions;
             if (netSalary < 0) netSalary = 0;
+            var status = string.IsNullOrWhiteSpace(req.Status) ? "Paid" : req.Status.Trim();
+            if (!status.Equals("Paid", StringComparison.OrdinalIgnoreCase) &&
+                !status.Equals("Pending", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new { message = "حالة مسير الراتب غير صالحة. القيم المسموحة: Paid, Pending." });
+            }
+            if (status.Equals("Paid", StringComparison.OrdinalIgnoreCase) && netSalary <= 0m)
+            {
+                return BadRequest(new { message = "صافي الراتب يجب أن يكون أكبر من صفر لترحيله وصرفه." });
+            }
 
             var payroll = new Payroll
             {
@@ -157,27 +170,30 @@ namespace EnterpriseERP.API.Controllers
                 Bonus = bonus,
                 Deductions = deductions,
                 NetSalary = netSalary,
-                Status = string.IsNullOrWhiteSpace(req.Status) ? "Paid" : req.Status.Trim(),
+                Status = status,
                 Notes = req.Notes
             };
 
-            _context.Payroll.Add(payroll);
-            await _context.SaveChangesAsync();
-
-            // Automatically register an Expense JournalEntry if Paid
-            if (string.Equals(payroll.Status, "Paid", StringComparison.OrdinalIgnoreCase))
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+            try
             {
-                var journalEntry = new JournalEntry
-                {
-                    TransactionDate = payroll.PaymentDate,
-                    Description = $"صرف راتب الموظف: {employee.FullName} ({employee.JobTitle}) عن شهر {payroll.PaymentDate:yyyy-MM}",
-                    Amount = payroll.NetSalary,
-                    Type = "Expense",
-                    ReferenceNumber = $"PAY-{payroll.PayrollID}",
-                    CreatedBy = "Payroll System"
-                };
-                _context.JournalEntries.Add(journalEntry);
+                _context.Payroll.Add(payroll);
                 await _context.SaveChangesAsync();
+
+                if (string.Equals(payroll.Status, "Paid", StringComparison.OrdinalIgnoreCase))
+                {
+                    await _accountingService.PostPayrollAsync(
+                        payroll,
+                        $"{employee.FullName} ({employee.JobTitle})",
+                        ErpRoles.ResolveActorName(HttpContext));
+                }
+
+                await transaction.CommitAsync();
+            }
+            catch (InvalidOperationException ex)
+            {
+                await transaction.RollbackAsync();
+                return BadRequest(new { message = ex.Message });
             }
 
             await AuditHelper.LogAsync(
@@ -205,6 +221,10 @@ namespace EnterpriseERP.API.Controllers
             {
                 return NotFound(new { message = $"مسير الراتب #{id} غير موجود." });
             }
+            if (string.Equals(existing.Status, "Paid", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new { message = "لا يمكن تعديل مسير راتب مرحّل؛ استخدم قيداً عكسياً وتسوية بدلاً من تعديل السجل." });
+            }
 
             var empId = req.EmployeeID > 0 ? req.EmployeeID : existing.EmployeeID;
             var employee = await _context.Employees.FindAsync(empId);
@@ -217,16 +237,43 @@ namespace EnterpriseERP.API.Controllers
             var deductions = req.Deductions >= 0 ? req.Deductions : existing.Deductions;
             var netSalary = (employee.BasicSalary + bonus) - deductions;
             if (netSalary < 0) netSalary = 0;
+            var newStatus = string.IsNullOrWhiteSpace(req.Status) ? existing.Status : req.Status.Trim();
+            if (!newStatus.Equals("Paid", StringComparison.OrdinalIgnoreCase) &&
+                !newStatus.Equals("Pending", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new { message = "حالة مسير الراتب غير صالحة. القيم المسموحة: Paid, Pending." });
+            }
+            if (newStatus.Equals("Paid", StringComparison.OrdinalIgnoreCase) && netSalary <= 0m)
+            {
+                return BadRequest(new { message = "صافي الراتب يجب أن يكون أكبر من صفر لترحيله وصرفه." });
+            }
 
             existing.EmployeeID = empId;
             existing.Bonus = bonus;
             existing.Deductions = deductions;
             existing.NetSalary = netSalary;
-            existing.Status = string.IsNullOrWhiteSpace(req.Status) ? existing.Status : req.Status.Trim();
+            existing.Status = newStatus;
             existing.Notes = req.Notes ?? existing.Notes;
             if (req.PaymentDate != default) existing.PaymentDate = req.PaymentDate;
 
-            await _context.SaveChangesAsync();
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+                if (newStatus.Equals("Paid", StringComparison.OrdinalIgnoreCase))
+                {
+                    await _accountingService.PostPayrollAsync(
+                        existing,
+                        $"{employee.FullName} ({employee.JobTitle})",
+                        ErpRoles.ResolveActorName(HttpContext));
+                }
+                await transaction.CommitAsync();
+            }
+            catch (InvalidOperationException ex)
+            {
+                await transaction.RollbackAsync();
+                return BadRequest(new { message = ex.Message });
+            }
 
             await AuditHelper.LogAsync(
                 _context,
@@ -252,6 +299,10 @@ namespace EnterpriseERP.API.Controllers
             if (record == null)
             {
                 return NotFound(new { message = $"مسير الراتب #{id} غير موجود." });
+            }
+            if (string.Equals(record.Status, "Paid", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new { message = "لا يمكن حذف مسير راتب مرحّل محاسبياً." });
             }
 
             _context.Payroll.Remove(record);
