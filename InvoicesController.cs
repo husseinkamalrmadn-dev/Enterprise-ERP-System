@@ -613,6 +613,10 @@ namespace EnterpriseERP.API.Controllers
 
             var activeRole = ErpRoles.ResolveRole(HttpContext);
             var actorName = ErpRoles.ResolveActorName(HttpContext);
+            if (!dto.AffectStock && activeRole != ErpRoles.Admin)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "إيقاف تأثير الفاتورة على المخزون متاح لمدير النظام فقط." });
+            }
 
             var priceOverrides = await _pricingMatrix.GetEffectivePricesAsync(
                 productIds,
@@ -713,7 +717,7 @@ namespace EnterpriseERP.API.Controllers
             await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
             try
             {
-                if (invoice.DocumentType == "Invoice" && invoice.Status != "Draft")
+                if (invoice.DocumentType == "Invoice" && invoice.Status != "Draft" && dto.AffectStock)
                 {
                     await DeductStockAsync(invoice);
                 }
@@ -1750,6 +1754,7 @@ namespace EnterpriseERP.API.Controllers
         public decimal PaidAmount { get; set; }
         public bool AllowCreditOverride { get; set; } = false;
         public bool AllowMinPriceOverride { get; set; } = false;
+        public bool AffectStock { get; set; } = true;
         public string? Notes { get; set; }
         public string? CreatedBy { get; set; }
         public List<CreateInvoiceItemDto> Items { get; set; } = new();

@@ -248,6 +248,7 @@ namespace EnterpriseERP.API.Services
         private readonly HashSet<string> _allowedRoles;
 
         public int Order => int.MinValue;
+        public IReadOnlyCollection<string> AllowedRoles => _allowedRoles;
 
         public RequireRoleAttribute(params string[] roles)
         {
@@ -270,14 +271,40 @@ namespace EnterpriseERP.API.Services
             }
 
             var role = ErpRoles.ResolveRole(context.HttpContext);
-            if (!ErpRoles.All.Contains(role) || (_allowedRoles.Count > 0 && !_allowedRoles.Contains(role)))
+            var controller = context.RouteData.Values["controller"]?.ToString();
+            var actionName = context.RouteData.Values["action"]?.ToString();
+            var module = RolePermissionService.ResolveModule(controller);
+            var permissionAction = RolePermissionService.ResolveAction(
+                context.HttpContext.Request.Method,
+                actionName);
+            var defaultAllowed = _allowedRoles.Count == 0 || _allowedRoles.Contains(role);
+            var allowed = !ErpRoles.All.Contains(role) ? false : defaultAllowed;
+            var adminOnly = _allowedRoles.Count == 1 && _allowedRoles.Contains(ErpRoles.Admin);
+
+            if (adminOnly)
+            {
+                allowed = role == ErpRoles.Admin;
+            }
+            else if (module != null && role != ErpRoles.Admin)
+            {
+                var permissions = context.HttpContext.RequestServices.GetRequiredService<RolePermissionService>();
+                allowed = await permissions.IsAllowedAsync(
+                    role,
+                    module,
+                    permissionAction,
+                    defaultAllowed,
+                    context.HttpContext.RequestAborted);
+            }
+
+            if (!allowed)
             {
                 context.Result = new ObjectResult(new
                 {
                     code = "FORBIDDEN_ROLE",
-                    message = $"غير مصرح للدور '{role}' بتنفيذ هذا الإجراء. الأدوار المصرح لها: {string.Join(", ", _allowedRoles)}.",
+                    message = $"غير مصرح للدور '{role}' بتنفيذ الإجراء '{permissionAction}' في وحدة '{module ?? controller ?? "النظام"}'.",
                     activeRole = role,
-                    requiredRoles = _allowedRoles.ToArray()
+                    module,
+                    action = permissionAction
                 })
                 {
                     StatusCode = StatusCodes.Status403Forbidden

@@ -1,5 +1,4 @@
-// Enterprise ERP Global Application Engine
-// .NET 9 & SQL Server Ultra Dark Glassmorphism Frontend
+// New Trina ERP analytics frontend
 
 function resolveApiBaseUrl() {
     const urlParams = new URLSearchParams(window.location.search);
@@ -16,13 +15,10 @@ function resolveApiBaseUrl() {
         const envApi = (window.API_BASE_URL || window.__API_BASE_URL__).replace(/\/+$/, '');
         return envApi.endsWith('/api') ? envApi : `${envApi}/api`;
     }
-    const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.hostname === '::1';
     const isTunnel = window.location.hostname.includes('devtunnels.ms') || window.location.hostname.includes('ngrok') || window.location.hostname.includes('trycloudflare.com') || window.location.hostname.endsWith('.loca.lt');
     const isLocalNetwork = /^192\.168\./.test(window.location.hostname) || /^10\./.test(window.location.hostname);
-    if (isLocal || isTunnel || isLocalNetwork) {
-        if (window.location.port === '5213' || isTunnel || isLocalNetwork) return `${window.location.origin}/api`;
-        return 'http://localhost:5213/api';
-    }
+    if (isLocal || isTunnel || isLocalNetwork) return `${window.location.origin}/api`;
     return "https://enterprise-erp-api.runasp.net/api";
 }
 
@@ -34,12 +30,630 @@ const API_URL = resolveApiBaseUrl();
 const SESSION_STORAGE_KEY = 'ERP_SESSION_V1';
 const BRANCH_STORAGE_KEY = 'ERP_ACTIVE_BRANCH_ID';
 const ROLE_TITLES = {
-    'Admin': 'مدير النظام (كامل الصلاحيات)',
-    'Accountant': 'محاسب مالي (المالية والفواتير والتقارير)',
-    'Sales': 'مسؤول مبيعات (العملاء والعروض والفواتير)',
-    'Warehouse': 'أمين مستودع (المخازن والأصناف والتوريدات)',
-    'User': 'مستخدم قياسي (قراءة محدودة)'
+    'Admin': 'Administrator · Full access',
+    'Accountant': 'Accountant · Finance and reports',
+    'Sales': 'Sales · Customers and invoices',
+    'Warehouse': 'Warehouse · Inventory and operations',
+    'User': 'Standard user · Limited access'
 };
+
+const ENGLISH_UI_TEXT = new Map(Object.entries({
+    'شركة نيو ترينا': 'New Trina Company',
+    'مدير النظام': 'System Administrator',
+    'شركة نيو ترينا • نظام تخطيط موارد المؤسسات المتكامل': 'New Trina Company · Integrated ERP Platform',
+    'تسجيل الدخول الآمن للموظفين والإدارة (RBAC)': 'Secure employee and administrator sign-in (RBAC)',
+    'بيانات الدخول غير صحيحة': 'The username or password is incorrect.',
+    'اسم المستخدم (Username)': 'Username',
+    'كلمة المرور (Password)': 'Password',
+    'دخول إلى النظام': 'Sign in',
+    'دخول سريع بأدوار جاهزة (Demo):': 'Quick demo sign-in:',
+    'مدير النظام (Admin)': 'Administrator (Admin)',
+    'محاسب (Accountant)': 'Accountant',
+    'مبيعات (Sales)': 'Sales',
+    'مستودع (Warehouse)': 'Warehouse',
+    'مستخدم قياسي (User)': 'Standard user (User)',
+    'البريد الإلكتروني مدعوم أيضاً:': 'Email sign-in is also supported:',
+    'باقي الحسابات: accountant / sales / warehouse / user — كلمة المرور تتبع نمط': 'Other demo accounts use the password pattern',
+    'شركة نيو ترينا • Multi-Currency ERP': 'New Trina Company · Multi-Currency ERP',
+    'كل الأقسام': 'All Modules',
+    'نظرة عامة': 'Overview',
+    'لوحة القيادة الرئيسية': 'Executive Dashboard',
+    'فاتورة جديدة': 'New Invoice',
+    'قيد متزن': 'Balanced Entry',
+    'كل الفروع': 'All Branches',
+    'مستخدم': 'User',
+    'خروج': 'Sign Out',
+    'متصل': 'Connected',
+    'لوحة القيادة': 'Dashboard',
+    'اختر الوحدة أو التقرير للانتقال المباشر بضغطة واحدة (اختصار: Ctrl + K)': 'Choose a module or report. Shortcut: Ctrl + K',
+    'لوحة التحكم والأداء العام': 'Dashboard & Performance',
+    'مؤشرات تنفيذية واتجاهات وتقارير الفروع': 'Executive KPIs, trends, and branch reports',
+    'المحاسبة المالية والتقارير': 'Accounting & Reports',
+    'المالية والقوائم المالية': 'Finance & Statements',
+    'ميزان المراجعة والدخل والميزانية': 'Trial balance, income statement, and balance sheet',
+    'شجرة الحسابات المتطورة': 'Chart of Accounts',
+    'بحث وتوسيع وإدارة الحسابات والأرصدة': 'Search, expand, and manage accounts and balances',
+    'المحاسبة والقيود اليومية': 'Accounting & Journal Entries',
+    'قيود متزنة وسندات واعتماد وعكس': 'Balanced journals, vouchers, posting, and reversals',
+    'ميزان المراجعة': 'Trial Balance',
+    'الأرصدة الافتتاحية وحركة الفترة المتزنة': 'Opening balances and balanced period activity',
+    'قائمة الدخل': 'Income Statement',
+    'الإيرادات، التكاليف، ومجمل وصافي الربح': 'Revenue, costs, gross profit, and net income',
+    'الميزانية العمومية': 'Balance Sheet',
+    'الأصول والالتزامات وحقوق الملكية': 'Assets, liabilities, and equity',
+    'التوقعات المالية': 'Financial Forecasting',
+    'الإيرادات والمصروفات وصافي الربح المتوقع': 'Projected revenue, expenses, and net income',
+    'المبيعات والفواتير المتقدمة': 'Sales & Invoicing',
+    'عروض الأسعار': 'Quotes',
+    'إعداد واعتماد عروض العملاء': 'Create and approve customer quotes',
+    'أوامر البيع': 'Sales Orders',
+    'تأكيد الطلبات والتحويل للفوترة': 'Confirm orders and convert them to invoices',
+    'الفواتير المتقدمة': 'Invoices',
+    'دورة الفاتورة والمرتجعات والسداد والطباعة': 'Invoice lifecycle, returns, payments, and printing',
+    'مرتجعات المبيعات': 'Sales Returns',
+    'إشعارات دائنة واسترداد المخزون': 'Credit notes and stock restoration',
+    'العملاء والمخزون والمستودعات': 'Customers, Inventory & Warehouses',
+    'العملاء والحد الائتماني': 'Customers & Credit Limits',
+    'الفئات (VIP/جملة/تجزئة) وكشف الذمم': 'VIP, wholesale, and retail tiers; receivables',
+    'المنتجات والمرونة السعرية': 'Products & Flexible Pricing',
+    'الأصناف ودرجات الأسعار والعملات': 'Products, price tiers, and currencies',
+    'المخازن وربط الفروع': 'Warehouses & Branch Mapping',
+    'إدارة الفروع والمخازن الرئيسية': 'Manage branches and primary warehouses',
+    'المخزون وحركات الأصناف': 'Inventory & Stock Movements',
+    'إدخال وصرف وتحويل بين المستودعات': 'Receive, issue, and transfer between warehouses',
+    'مصفوفة الأسعار': 'Pricing Matrix',
+    'أسعار حسب الصنف والعميل والفرع والدرجة': 'Prices by product, customer, branch, and tier',
+    'الرقابة، المستخدمين، مراكز التكلفة، والإعدادات': 'Administration, Users, Cost Centers & Settings',
+    'إدارة المستخدمين': 'User Management',
+    'الحسابات والأدوار والصلاحيات (Admin)': 'Accounts, roles, and permissions (Admin)',
+    'سجل الرقابة والتدقيق': 'Audit Trail',
+    'تتبع كافة العمليات الحساسة والمنفذين': 'Track sensitive actions and operators',
+    'مراكز التكلفة': 'Cost Centers',
+    'ربط الفواتير والقيود بالفروع والأقسام': 'Assign invoices and journals to branches and departments',
+    'إعدادات النظام والهوية': 'System Settings',
+    'بيانات New Trina Company والضريبة': 'New Trina Company and tax details',
+    'المشتريات والموارد البشرية': 'Purchases & People',
+    'المشتريات والموردون': 'Purchases & Suppliers',
+    'أوامر الشراء ومعلومات الموردين': 'Purchase orders and supplier records',
+    'الموارد البشرية والرواتب': 'Employees & Payroll',
+    'ملفات الموظفين وكشوف الرواتب': 'Employee records and payroll runs',
+    'استيراد البيانات الخارجية': 'External Data Import',
+    'CSV مع معاينة ونتائج لكل صف': 'CSV preview and row-level results',
+    'لا توجد وحدات مطابقة لعبارة البحث': 'No modules match your search.',
+    'لوحة القيادة التنفيذية — New Trina Company': 'New Trina Company — Executive Dashboard',
+    'فاتورة ضريبية / POS': 'Tax Invoice / POS',
+    'الأصناف والأسعار': 'Products & Pricing',
+    'إجمالي المبيعات (العملة الأساسية)': 'Total Sales (Base Currency)',
+    'صافي مجمل الربح (Gross Profit)': 'Gross Profit',
+    'بعد خصم تكلفة البضاعة المباعة': 'After cost of goods sold',
+    'نسبة هامش الربح (Margin %)': 'Gross Margin',
+    'هامش الربح التجاري (ليس كفاءة تشغيلية)': 'Commercial margin; not operational efficiency',
+    'ضريبة القيمة المضافة المحصلة': 'VAT Collected',
+    'ضريبة محصلة بالعملة الأساسية': 'Tax collected in base currency',
+    'المحصل الفعلي (Cash/Bank)': 'Cash and Bank Collected',
+    'الذمم المفتوحة قيد التحصيل': 'Open Receivables',
+    'عدد المعاملات التجارية': 'Commercial Transactions',
+    'صافي الربح المحاسبي (GL)': 'Accounting Net Profit (GL)',
+    'تحليل المبيعات حسب العملة (Multi-Currency)': 'Sales by Currency',
+    'العملة': 'Currency',
+    'الفواتير': 'Invoices',
+    'الإجمالي بالعملة': 'Total (Original Currency)',
+    'الضريبة': 'Tax',
+    'المعادل (KWD)': 'Base Total (KWD)',
+    'ترتيب مندوبي المبيعات (Top Salesmen)': 'Sales Representative Leaderboard',
+    'الأداء التراكمي': 'Cumulative Performance',
+    'المندوب / البائع': 'Representative',
+    'المبيعات (KWD)': 'Sales (KWD)',
+    'الربح (KWD)': 'Profit (KWD)',
+    'الإيرادات والمصروفات وصافي الربح': 'Revenue, Expenses & Net Profit',
+    'مقارنة الفروع': 'Branch Comparison',
+    'توزيع حالات الفواتير والذمم': 'Invoice and Receivables Status',
+    'تنبيهات المخزون المنخفض': 'Low Stock Alerts',
+    'عرض المنتجات': 'View Products',
+    'أحدث القيود المحاسبية المرحلة': 'Recent Posted Journal Entries',
+    'دفتر اليومية': 'Journal Ledger',
+    'أحدث الفواتير والمعاملات': 'Recent Invoices and Transactions',
+    'آخر ست فواتير ضمن نطاق الفرع الحالي': 'Latest six invoices in the selected branch',
+    'عرض الكل': 'View All',
+    'رقم المستند': 'Document Number',
+    'العميل': 'Customer',
+    'التاريخ': 'Date',
+    'الإجمالي': 'Total',
+    'السداد': 'Payment',
+    'الحالة': 'Status',
+    'تصدير CSV': 'Export CSV',
+    'إصدار فاتورة': 'Create Invoice',
+    'جميع أنواع المستندات': 'All Document Types',
+    'جميع الحالات': 'All Statuses',
+    'النوع': 'Type',
+    'العميل والتصنيف': 'Customer and Tier',
+    'شروط الدفع': 'Payment Terms',
+    'الإجمالي والمتبقي': 'Total and Balance',
+    'الإجراءات': 'Actions',
+    'عرض شجري': 'Tree View',
+    'عرض جدولي': 'Table View',
+    'إضافة حساب': 'Add Account',
+    'جميع فئات الحسابات': 'All Account Types',
+    'أصول (Assets)': 'Assets',
+    'التزامات (Liabilities)': 'Liabilities',
+    'حقوق ملكية (Equity)': 'Equity',
+    'إيرادات (Revenue)': 'Revenue',
+    'مصروفات وتكاليف (Expenses)': 'Expenses',
+    'كود الحساب': 'Account Code',
+    'اسم الحساب بالعربية': 'Account Name',
+    'الاسم بالإنجليزية': 'English Name',
+    'الطبيعة': 'Normal Balance',
+    'الحالة والترحيل': 'Status and Posting',
+    'التقارير والقوائم المالية المعتمدة': 'Financial Statements',
+    'ميزان المراجعة (Trial Balance)': 'Trial Balance',
+    'قائمة الدخل (Income Statement)': 'Income Statement',
+    'الميزانية العمومية (Balance Sheet)': 'Balance Sheet',
+    'الفترة المالية:': 'Reporting Period:',
+    'إلى': 'To',
+    'تحديث التقرير': 'Refresh Report',
+    'طباعة التقرير': 'Print Report',
+    'رقم الحساب': 'Account Number',
+    'اسم الحساب المحاسبي': 'Account Name',
+    'الرصيد الافتتاحي (مدين/دائن)': 'Opening Balance (Dr/Cr)',
+    'حركة الفترة (مدين)': 'Period Debit',
+    'حركة الفترة (دائن)': 'Period Credit',
+    'الرصيد الختامي الصافي': 'Net Closing Balance',
+    'متزن': 'Balanced',
+    'إجمالي الإيرادات (Revenues)': 'Total Revenue',
+    'تكلفة البضاعة المباعة (COGS)': 'Cost of Goods Sold (COGS)',
+    'مجمل الربح (Gross Profit)': 'Gross Profit',
+    'صافي الدخل التشغيلي (Net Income)': 'Net Income',
+    'المنتجات': 'Products',
+    'فواتير المبيعات': 'Sales Invoices',
+    'اختر الفرع': 'Select Branch',
+    'المستودع': 'Warehouse',
+    'حجم الدفعة (1–100)': 'Batch Size (1–100)',
+    'ملف CSV / JSON': 'CSV / JSON File',
+    'بيانات اختبار مترابطة': 'Interconnected Sample Data',
+    'إنشاء بيانات الاختبار': 'Generate Sample Data',
+    'تنزيل 500 حركة CSV': 'Download 500-Row Sample CSV',
+    'تنزيل قالب CSV': 'Download CSV Template',
+    'معاينة والتحقق': 'Preview and Validate',
+    'بدء الاستيراد': 'Start Import',
+    'رقم الصف': 'Row',
+    'النتيجة': 'Result',
+    'التفاصيل': 'Details',
+    'إضافة مستخدم': 'Add User',
+    'مصفوفة صلاحيات الأدوار': 'Role Permission Matrix',
+    'اسم المستخدم': 'Username',
+    'البريد الإلكتروني': 'Email',
+    'الاسم الكامل': 'Full Name',
+    'الصلاحية (Role)': 'Role',
+    'الفروع المسموحة': 'Allowed Branches',
+    'صلاحيات الوحدات والإجراءات': 'Module and Action Permissions',
+    'حفظ المصفوفة': 'Save Permission Matrix',
+    'الوحدة': 'Module',
+    'الإجراء': 'Action',
+    'إضافة منتج': 'Add Product',
+    'كود الصنف (SKU)': 'SKU',
+    'اسم المنتج': 'Product Name',
+    'سعر التجزئة': 'Retail Price',
+    'التكلفة': 'Cost',
+    'إضافة مستودع': 'Add Warehouse',
+    'اسم المستودع': 'Warehouse Name',
+    'الفرع': 'Branch',
+    'تحديث البيانات': 'Refresh Data',
+    'تسجيل الحركة': 'Record Movement',
+    'إضافة عميل': 'Add Customer',
+    'اسم العميل': 'Customer Name',
+    'التصنيف': 'Tier',
+    'الهاتف': 'Phone',
+    'الحد الائتماني': 'Credit Limit',
+    'إلغاء': 'Cancel',
+    'حفظ الإعدادات': 'Save Settings',
+    'حفظ المستخدم': 'Save User',
+    'حفظ المنتج': 'Save Product',
+    'حفظ العميل': 'Save Customer',
+    'حفظ المستودع': 'Save Warehouse',
+    'مراكز التكلفة (Cost Centers)': 'Cost Centers',
+    'تنسيق A4 رسمي': 'A4 Document',
+    'إيصال حراري 80mm': '80 mm Thermal Receipt',
+    'طباعة الآن': 'Print Now',
+    'إغلاق': 'Close',
+    'ذكاء الأعمال القيادي: صافي المبيعات بالعملة الأساسية (KWD)، الهوامش الربحية، ضريبة القيمة المضافة، وأداء مندوبي المبيعات': 'Executive business intelligence: net sales in KWD, margins, VAT, and sales representative performance',
+    'قيد يومية': 'Journal Entry',
+    '0 فاتورة نشطة': '0 active invoices',
+    'فعلي تاريخي مع إسقاط الشهر القادم': 'Historical actuals with a projection for next month',
+    'الإيراد والمصروف — أحدث شهر فعلي': 'Revenue and Expenses — Latest Actual Month',
+    'يعرض تصنيف الفترة من بيانات دفتر اليومية.': 'Period classification is based on posted journal entries.',
+    'دورة المبيعات والفواتير المتقدمة': 'Sales and Invoicing Lifecycle',
+    'عرض سعر ← أمر بيع ← فاتورة مبيعات ضريبية ← إشعار دائن (مرتجع) مع ضبط الائتمان والمخزون': 'Quote → Sales Order → Tax Invoice → Credit Note, with credit and inventory controls',
+    'عرض سعر': 'Quote',
+    'أمر بيع': 'Sales Order',
+    'فواتير مبيعات (Invoices)': 'Sales Invoices',
+    'عروض أسعار (Quotations)': 'Quotes',
+    'أوامر بيع (Sales Orders)': 'Sales Orders',
+    'إشعارات دائنة / مرتجع (Credit Notes)': 'Credit Notes / Returns',
+    'مدفوعة بالكامل (Paid)': 'Paid',
+    'مسددة جزئياً (Partially Paid)': 'Partially Paid',
+    'صادرة ومعتمدة (Issued)': 'Issued',
+    'مؤكدة (Confirmed)': 'Confirmed',
+    'مسودة (Draft)': 'Draft',
+    'مرتجعة / ملغاة (Returned)': 'Returned / Voided',
+    'دليل وشجرة الحسابات (Chart of Accounts)': 'Chart of Accounts',
+    'الهيكل المحاسبي الهرمي: أصول، التزامات، حقوق ملكية، إيرادات، تكلفة مبيعات، ومصروفات': 'Hierarchical ledger: assets, liabilities, equity, revenue, cost of sales, and expenses',
+    'ميزان المراجعة بالمجاميع والأرصدة وقائمة الدخل (الأرباح والخسائر) وفق الفترة المحددة': 'Trial balance and income statement for the selected reporting period',
+    'الإجمالي العام لميزان المراجعة': 'Trial Balance Total',
+    '0.00 ج.م': '0.00 KWD',
+    'هامش: 0%': 'Margin: 0%',
+    'إجمالي المصروفات التشغيلية (Operating Expenses):': 'Total Operating Expenses:',
+    'بنود الإيرادات (Revenues)': 'Revenue Items',
+    'تكاليف البضاعة المباعة (COGS)': 'Cost of Goods Sold (COGS)',
+    'المصروفات التشغيلية (Expenses)': 'Operating Expenses',
+    'الميزانية العمومية كما في تاريخ:': 'Balance Sheet as of:',
+    'متزنة': 'Balanced',
+    'إجمالي الأصول (Assets)': 'Total Assets',
+    'إجمالي الالتزامات (Liabilities)': 'Total Liabilities',
+    'حقوق الملكية (Equity)': 'Equity',
+    'الأصول (Assets)': 'Assets',
+    'الجملة / الخاص': 'Wholesale / Special',
+    'الحد الأدنى': 'Minimum',
+    'الموقع / العنوان': 'Location / Address',
+    'اختر المستودع': 'Select Warehouse',
+    'الصنف': 'Product',
+    'الكمية': 'Quantity',
+    'المرجع': 'Reference',
+    'عند اختيار فرع، تظهر الأسعار العامة وأسعار ذلك الفرع. تعرض خيارات الفرع فقط الفروع المصرح بها.': 'Selecting a branch shows global and branch-specific prices. Only authorized branches are listed.',
+    'الدرجة': 'Tier',
+    'توقعات شهرية للإيرادات والمصروفات وصافي الربح مستندة إلى القيود المرحلة، مع تطبيق نطاق الفرع المحدد.': 'Monthly revenue, expense, and net profit forecasts from posted journals, scoped to the selected branch.',
+    'تحديث': 'Refresh',
+    'البريد': 'Email',
+    '— عند الإيقاف تحفظ الحركات/الفواتير التاريخية دون تغيير الكميات الحالية. يتطلب هذا الخيار صلاحية مدير النظام.': '— When disabled, historical movements and invoices are imported without changing current stock. Administrator access is required.',
+    'ينشئ مرة واحدة فرعاً ومخزناً وعملاء ومنتجات وأسعاراً وموردين وموظفين وفواتير وحركات مخزون وقيوداً متوازنة. هذه سجلات فعلية في قاعدة البيانات ومخصصة للاختبار.': 'Creates one linked sample branch, warehouse, customers, products, prices, suppliers, employees, invoices, stock movements, and balanced journal entries. These are persistent test records.',
+    'اختر الملف ثم اعرض المعاينة قبل الاستيراد.': 'Choose a file and preview it before importing.',
+    'رقم الهاتف': 'Phone',
+    'العنوان': 'Address',
+    'تاريخ الإنشاء': 'Created',
+    'التغييرات تطبق من الخادم، وتظل قيود الفروع والتحقق الخاص بالعمليات مفعلة.': 'Changes are enforced by the server; branch and workflow authorization remains active.',
+    'إصدار مستند تجاري ونقطة بيع (POS & Tax Invoice)': 'Commercial Document and Point of Sale',
+    'نوع المستند *': 'Document Type *',
+    'فاتورة مبيعات ضريبية (Invoice)': 'Tax Invoice',
+    'عرض أسعار تجاري (Quotation)': 'Quote',
+    'أمر بيع وتجهيز (Sales Order)': 'Sales Order',
+    'إشعار دائن / مرتجع (Credit Note)': 'Credit Note / Return',
+    'العميل *': 'Customer *',
+    '-- اختر العميل --': '-- Select Customer --',
+    'مندوب المبيعات (Salesman)': 'Sales Representative',
+    '-- الموظف الحالي --': '-- Current User --',
+    'المستودع للصرف *': 'Fulfillment Warehouse *',
+    'مركز التكلفة': 'Cost Center',
+    'العملة (Currency)': 'Currency',
+    'KWD (دينار كويتي)': 'KWD',
+    'SAR (ريال سعودي)': 'SAR',
+    'EGP (جنيه مصري)': 'EGP',
+    'USD (دولار أمريكي)': 'USD',
+    'سعر الصرف (إلى KWD)': 'Exchange Rate (to KWD)',
+    'نسبة الضريبة (VAT %)': 'Tax Rate (VAT %)',
+    '0% (معفى)': '0% (Exempt)',
+    '5% (خليجي قياسي)': '5% (GCC Standard)',
+    '14% (قيمة مضافة)': '14% (VAT)',
+    '15% (سعودي)': '15% (Saudi Arabia)',
+    'تاريخ الإصدار': 'Issue Date',
+    'تاريخ الاستحقاق': 'Due Date',
+    'نقدي (Cash)': 'Cash',
+    'آجل 15 يوم (Net 15)': 'Net 15',
+    'آجل 30 يوم (Net 30)': 'Net 30',
+    'آجل 60 يوم (Net 60)': 'Net 60',
+    'اختر العميل لمعاينة رصيده الائتماني': 'Select a customer to review their credit balance.',
+    'فحص آلي للحد الائتماني': 'Automatic Credit Limit Check',
+    'تجاوز الحد الائتماني باعتماد الإدارة (Admin Credit Override)': 'Administrative Credit Limit Override',
+    'بنود الفاتورة وفئات التسعير (Multi-Tier Pricing)': 'Invoice Lines and Pricing Tiers',
+    '+ إضافة بند': '+ Add Line',
+    'الصنف والرصيد المتاح': 'Product and Available Stock',
+    'فئة السعر': 'Price Tier',
+    'خصم %': 'Discount %',
+    'الضريبة %': 'Tax %',
+    'الربح / الهامش': 'Profit / Margin',
+    'قيد يومية متزن (Double-Entry Voucher)': 'Balanced Journal Voucher',
+    'رقم القيد / المرجع *': 'Entry Number / Reference *',
+    '+ إضافة طرف': '+ Add Line',
+    'التاريخ:': 'Date:',
+    'النوع:': 'Type:',
+    'الحالة:': 'Status:',
+    'المسجل:': 'Created By:',
+    'البيان:': 'Description:',
+    'اسم الحساب': 'Account Name',
+    'مدين ودائن': 'Debit and Credit',
+    'مدين (Debit)': 'Debit',
+    'دائن (Credit)': 'Credit',
+    'البيان': 'Description',
+    'العميل:': 'Customer:',
+    'الحد الائتماني:': 'Credit Limit:',
+    'نقداً بالخزينة (Cash)': 'Cash',
+    'تحويل بنكي CIB (Bank)': 'Bank Transfer',
+    'كود الحساب *': 'Account Code *',
+    'أصول (Asset)': 'Asset',
+    'التزامات (Liability)': 'Liability',
+    'استخدم Ctrl أو Cmd لاختيار أكثر من فرع. عدم اختيار أي فرع يمنع المستخدم من الوصول إلى بيانات الفروع.': 'Use Ctrl or Cmd to select multiple branches. No branch selection denies branch-scoped access.',
+    'الحد الائتماني (ج.م)': 'Credit Limit (KWD)',
+    'ربط المستودع بفرع مطلوب للمستخدمين غير الإداريين، ولتنفيذ حركات مخزون فرعية.': 'A branch assignment is required for non-admin users and branch-scoped stock movements.',
+    'الالتزامات (Liabilities)': 'Liabilities',
+    'المشتريات والتكاليف': 'Purchases and Costs',
+    'يجب أن يحتوي JSON على مصفوفة كائنات أو كائن يحوي مصفوفة rows.': 'JSON must contain an array of objects or an object with a rows array.',
+    'تكلفة البضاعة المباعة': 'Cost of Goods Sold',
+    'خطأ أثناء تحويل المستند.': 'An error occurred while converting the document.',
+    'قراءة فقط': 'Read Only',
+    'حجم CSV يتجاوز الحد الأقصى 10 ميغابايت.': 'The CSV file exceeds the 10 MB limit.',
+    'مصروف تشغيلي': 'Operating Expense',
+    'اختر ملف CSV أولاً.': 'Choose a CSV file first.',
+    'تعذر معاينة الملف.': 'Could not preview the file.',
+    'مسودة': 'Draft',
+    'مسددة جزئياً': 'Partially Paid',
+    'بانتظار المعاينة': 'Preview Pending',
+    'إجمالي الأصول': 'Total Assets',
+    'سجل_التدقيق': 'Audit_Log',
+    'إيراد': 'Revenue',
+    'فاتورة مبيعات رسمية': 'Posted Sales Invoice',
+    'متوقع': 'Forecast',
+    'المعرّف': 'ID',
+    'حقوق الملكية': 'Equity',
+    'المبلغ': 'Amount',
+    'الأصول': 'Assets',
+    'رقماً': 'a number',
+    'الميزانية_العمومية': 'Balance_Sheet',
+    'إجمالي الالتزامات وحقوق الملكية': 'Total Liabilities and Equity',
+    'دفتر_اليومية': 'Journal_Ledger',
+    'تغيّرت إعدادات الاستيراد؛ أعد المعاينة قبل البدء.': 'Import settings changed. Preview the file again before importing.',
+    'مرتجعة / ملغاة': 'Returned / Voided',
+    'توقف الاستيراد بسبب خطأ.': 'The import stopped because of an error.',
+    'فاتورة مبيعات': 'Sales Invoice',
+    'صافي الدخل': 'Net Income',
+    'الالتزامات': 'Liabilities',
+    'قائمة_الدخل': 'Income_Statement',
+    'صادرة ومعتمدة': 'Issued',
+    'مدفوعة بالكامل': 'Paid',
+    'Without branch': 'Without branch',
+    'بدون فرع': 'No Branch',
+    'يجب أن تكون': 'must be',
+    'جارٍ تحميل': 'Loading',
+    'تعذر تحميل': 'Could not load',
+    'تعذر حفظ': 'Could not save',
+    'تعذر استيراد': 'Could not import',
+    'تم تحميل': 'Loaded',
+    'تم حفظ': 'Saved',
+    'تم إنشاء': 'Created',
+    'لا توجد': 'No',
+    'لا يوجد': 'No',
+    'حساب': 'account',
+    'الفرع': 'branch',
+    'المستودع': 'warehouse',
+    'الصنف': 'product',
+    'الحساب': 'account',
+    'الفاتورة': 'invoice',
+    'الموظف': 'employee',
+    'الكمية': 'quantity',
+    'المستخدم': 'user',
+    'السعر': 'price',
+    'المبلغ': 'amount',
+    'البيان': 'description',
+    'دفتر القيود اليومية (General Ledger)': 'Journal Ledger',
+    'القيود اليومية المزدوجة المتزنة المرحلة آلياً ويدوياً، مع سندات القبض والصرف وعكس القيود': 'Balanced, posted journals with receipts, payments, and reversals',
+    'قيد يومية متزن جديد': 'New Balanced Journal Entry',
+    'رقم القيد': 'Entry Number',
+    'البيان / الوصف': 'Description',
+    'نوع الحركة': 'Transaction Type',
+    'المبلغ الإجمالي': 'Total Amount',
+    'إدارة العملاء والحدود الائتمانية': 'Customers and Credit Management',
+    'تحديد فئات العملاء (VIP / جملة / تجزئة) وضبط الحدود الائتمانية ومتابعة الأرصدة المفتوحة': 'Manage customer tiers, credit limits, and open balances',
+    'الموقف الائتماني': 'Credit Status',
+    'كتالوج المنتجات والمخزون': 'Product Catalog and Inventory',
+    'تتبع مستويات المخزون المتاح، أسعار البيع والتكلفة، ونقاط إعادة الطلب': 'Track available stock, prices, costs, and reorder points',
+    'حالة المخزون': 'Stock Status',
+    'المستودعات ونقاط التخزين': 'Warehouses and Storage Locations',
+    'إدارة المخازن الرئيسية والفرعية ومواقع الصرف والتوريد': 'Manage primary and branch warehouses and stock locations',
+    'حركات المخزون': 'Stock Movements',
+    'إدخال وصرف وتحويل آمن بين المستودعات. تُرفض الحركات التي تتجاوز الرصيد المتاح.': 'Receive, issue, and transfer stock. Movements exceeding available stock are rejected.',
+    'نوع الحركة *': 'Movement Type *',
+    'إدخال مخزون': 'Stock In',
+    'صرف مخزون': 'Stock Out',
+    'تحويل بين مستودعين': 'Warehouse Transfer',
+    'الصنف *': 'Product *',
+    'جارٍ تحميل الأصناف...': 'Loading products…',
+    'مستودع المصدر *': 'Source Warehouse *',
+    'مستودع الوجهة *': 'Destination Warehouse *',
+    'الكمية (عدد صحيح) *': 'Quantity (whole number) *',
+    'رقم المرجع': 'Reference',
+    'سبب الحركة / ملاحظة': 'Reason / Notes',
+    'آخر 100 حركة بحسب الفرع المحدد': 'Latest 100 movements for the selected branch',
+    'رقم الحركة': 'Movement ID',
+    'المصدر': 'Source',
+    'الوجهة': 'Destination',
+    'أسعار متعددة لكل صنف حسب الدرجة والعميل والفرع. التعديل والإضافة والحذف لمدير النظام فقط.': 'Product prices can vary by tier, customer, and branch. Only administrators can edit pricing.',
+    'تحديث الأسعار': 'Refresh Prices',
+    'عرض الأسعار حسب الفرع': 'Filter Prices by Branch',
+    'كل النطاقات المصرح بها': 'All Authorized Branches',
+    'اختر الصنف': 'Select Product',
+    'درجة السعر *': 'Price Tier *',
+    'تجزئة (Retail)': 'Retail',
+    'جملة (Wholesale)': 'Wholesale',
+    'خاص (Special)': 'Special',
+    'مخصص (Custom)': 'Custom',
+    'سعر عام': 'Global Price',
+    'جميع الفروع المصرح بها': 'All Authorized Branches',
+    'العملة *': 'Currency *',
+    'سعر الوحدة *': 'Unit Price *',
+    'سعر نشط': 'Active Price',
+    'إضافة السعر': 'Add Price',
+    'سعر الوحدة': 'Unit Price',
+    'الأشهر التاريخية (1–36)': 'Historical Months (1–36)',
+    'أشهر التوقع (1–12)': 'Forecast Months (1–12)',
+    'حساب التوقعات': 'Generate Forecast',
+    'طريقة التوقع:': 'Forecast Method:',
+    'الشهر': 'Month',
+    'الإيرادات': 'Revenue',
+    'المصروفات': 'Expenses',
+    'صافي الربح': 'Net Profit',
+    'اختر الفترة ثم احسب التوقعات.': 'Choose a period and generate the forecast.',
+    'عرض بيانات الموردين وأوامر الشراء حسب الفرع النشط.': 'View suppliers and purchase orders for the active branch.',
+    'الموردون': 'Suppliers',
+    'المورد': 'Supplier',
+    'جهة الاتصال': 'Contact',
+    'أوامر الشراء': 'Purchase Orders',
+    'رقم الأمر': 'Order Number',
+    'بيانات الموظفين ومسيرات الرواتب المتاحة للدور والفرع الحالي.': 'Employee and payroll records available for the current role and branch.',
+    'الموظفون': 'Employees',
+    'الاسم': 'Name',
+    'المسمى': 'Job Title',
+    'القسم': 'Department',
+    'الرواتب': 'Payroll',
+    'الموظف': 'Employee',
+    'تاريخ الصرف': 'Payment Date',
+    'الصافي': 'Net Amount',
+    'استيراد دفعات CSV أو JSON للمنتجات والأسعار وحركات المخزون والفواتير مع اكتشاف الفاصل والتحقق من الصفوف وتقرير أخطاء.': 'Import products, prices, stock movements, and invoices from CSV or JSON with delimiter detection and row-level validation.',
+    'الكيان': 'Entity',
+    'تطبيق أثر المخزون': 'Apply Stock Effects',
+    'رقم الصف': 'Row',
+    'النتيجة': 'Result',
+    'التفاصيل': 'Details',
+    'لا توجد معاينة بعد.': 'No preview yet.',
+    'توزيع الإيرادات والمصروفات على الفروع والإدارات لقياس ربحية كل وحدة': 'Allocate revenue and expenses by branch or department.',
+    'إضافة مركز تكلفة': 'Add Cost Center',
+    'كود المركز': 'Center Code',
+    'اسم مركز التكلفة': 'Cost Center Name',
+    'سجل الرقابة والتدقيق (Audit Trail)': 'Audit Trail',
+    'توثيق كافة العمليات الحساسة (إنشاء، تعديل، حذف، اعتماد، عكس، وسداد) بالوقت والمنفذ': 'Track sensitive actions, including create, edit, delete, approve, reverse, and payment.',
+    'جميع الإجراءات': 'All Actions',
+    'جميع الكيانات': 'All Entities',
+    'نوع الإجراء': 'Action',
+    'الكيان المتأثر': 'Affected Entity',
+    'الوقت والتاريخ': 'Timestamp',
+    'المنفذ': 'Performed By',
+    'التفاصيل الكاملة': 'Full Details',
+    'إعدادات المنشأة والهوية الضريبية': 'Company and Tax Settings',
+    'تُستخدم هذه البيانات في ترويسة الفواتير الضريبية والتقارير المالية المطبوعة': 'These details appear on tax invoices and printed financial reports.',
+    'اسم المنشأة / الشركة *': 'Company Name *',
+    'رمز العملة *': 'Currency Code *',
+    'الرقم الضريبي (Tax/VAT ID)': 'Tax/VAT ID',
+    'السجل التجاري': 'Commercial Registration',
+    'رابط شعار الشركة (Logo URL)': 'Company Logo URL',
+    'إدارة المستخدمين والصلاحيات — New Trina Company': 'Users and Permissions — New Trina Company',
+    'إنشاء وتعديل حسابات الموظفين وتحديد الأدوار (Admin, Accountant, Sales, Warehouse, User)': 'Create user accounts and assign roles and branch access.',
+    'المستخدمون والفروع': 'Users and Branches',
+    'تغييرات الصلاحيات تطبق من الخادم، وتظل قيود الفروع والتحقق الخاص بالعمليات مفعلة.': 'Permission changes are enforced by the server; branch and workflow checks remain active.',
+    'ملاحظات وشروط الفاتورة': 'Invoice Notes and Terms',
+    'المجموع الفرعي:': 'Subtotal:',
+    'خصم إضافي للفاتورة (%):': 'Additional Invoice Discount (%):',
+    'إجمالي الخصومات:': 'Total Discounts:',
+    'ضريبة القيمة المضافة (VAT):': 'Value Added Tax (VAT):',
+    'الإجمالي الكلي:': 'Grand Total:',
+    'المعادل بالعملة الأساسية (KWD):': 'Base Currency Equivalent (KWD):',
+    'صافي ربح الفاتورة (تقديري):': 'Estimated Invoice Profit:',
+    'المسدد الآن:': 'Paid Now:',
+    'الرصيد المتبقي:': 'Remaining Balance:',
+    'ترحيل وإصدار المستند': 'Post and Issue Document',
+    'تاريخ القيد *': 'Entry Date *',
+    'قيد تسوية عامة (General)': 'General Journal',
+    'مصروفات (Expense)': 'Expense',
+    'إيرادات (Income)': 'Income',
+    'البيان العام *': 'Entry Description *',
+    'أطراف القيد المحاسبي (Debit / Credit)': 'Journal Lines (Debit / Credit)',
+    'الحساب الفرعي *': 'Posting Account *',
+    'مدين (Debit)': 'Debit',
+    'دائن (Credit)': 'Credit',
+    'شرح البند': 'Line Description',
+    'إجمالي المدين:': 'Total Debit:',
+    'إجمالي الدائن:': 'Total Credit:',
+    'الفرق:': 'Difference:',
+    'ترحيل القيد المالي': 'Post Journal Entry',
+    'تفاصيل القيد المحاسبي': 'Journal Entry Details',
+    'عكس هذا القيد (Reverse)': 'Reverse Journal Entry',
+    'كشف الرصيد والحد الائتماني': 'Credit Limit and Balance',
+    'الرصيد المفتوح الحالي:': 'Current Open Balance:',
+    'الرصيد المتاح:': 'Available Credit:',
+    'فواتير غير مسددة:': 'Unpaid Invoices:',
+    'نسبة استهلاك الائتمان:': 'Credit Utilization:',
+    'سداد دفعة للفاتورة': 'Record Invoice Payment',
+    'الرصيد المتبقي على الفاتورة:': 'Invoice Balance:',
+    'مبلغ السداد المطلوب *': 'Payment Amount *',
+    'طريقة السداد': 'Payment Method',
+    'ملاحظات السند': 'Voucher Notes',
+    'تأكيد السداد والترحيل': 'Confirm and Post Payment',
+    'إضافة حساب بدليل الحسابات': 'Add Chart of Accounts Entry',
+    'نوع الحساب *': 'Account Type *',
+    'اسم الحساب (عربي) *': 'Account Name *',
+    'اسم الحساب (إنجليزي)': 'English Account Name',
+    'الطبيعة المالية': 'Normal Balance',
+    'الحساب الرئيسي (الأصل)': 'Parent Account',
+    'حساب يقبل القيود (فرعي)': 'Allow Posting (Detail Account)',
+    'نشط': 'Active',
+    'غير نشط': 'Inactive',
+    'معطل': 'Disabled',
+    'متوفر': 'In stock',
+    'منخفض': 'Low',
+    'تعديل': 'Edit',
+    'حذف': 'Delete',
+    'السابق': 'Previous',
+    'التالي': 'Next',
+    'تجميعي': 'Group',
+    'يقبل القيود': 'Posting enabled',
+    'طبيعة مدينة': 'Debit balance',
+    'طبيعة دائنة': 'Credit balance',
+    '+ فرعي': '+ Child',
+    'إضافة حساب فرعي': 'Add child account',
+    'حفظ الحساب': 'Save Account',
+    'إضافة منتج جديد': 'Add New Product',
+    'كود الصنف (SKU) *': 'SKU *',
+    'اسم المنتج *': 'Product Name *',
+    'سعر التجزئة (Retail) *': 'Retail Price *',
+    'سعر الجملة (Wholesale)': 'Wholesale Price',
+    'السعر الخاص (Special)': 'Special Price',
+    'أقل سعر مسموح (Min)': 'Minimum Allowed Price',
+    'سعر التكلفة (Cost) *': 'Cost Price *',
+    'رصيد المخزون': 'Stock on Hand',
+    'نقطة إعادة الطلب': 'Reorder Point',
+    'السماح بتعديل السعر يدوياً (Custom Price)': 'Allow Manual Price Override',
+    'إضافة مستخدم جديد': 'Add New User',
+    'اسم المستخدم (Username) *': 'Username *',
+    'الاسم الكامل *': 'Full Name *',
+    'البريد الإلكتروني (للدخول بالبريد)': 'Email Address',
+    'حساب نشط': 'Active Account',
+    'الفروع المسموحة للمستخدم': 'User Branch Access',
+    'كلمة المرور': 'Password',
+    '(8 أحرف فأكثر)': '(8 characters minimum)',
+    'إضافة عميل جديد': 'Add New Customer',
+    'اسم العميل *': 'Customer Name *',
+    'تصنيف العميل': 'Customer Tier',
+    'عميل مميز (VIP)': 'VIP Customer',
+    'الرقم الضريبي': 'Tax ID',
+    'إضافة مستودع جديد': 'Add New Warehouse',
+    'اسم المستودع *': 'Warehouse Name *',
+    'الفرع التابع له المستودع *': 'Assigned Branch *',
+    'كود مركز التكلفة *': 'Cost Center Code *',
+    'اسم مركز التكلفة *': 'Cost Center Name *',
+    'حفظ المركز': 'Save Cost Center'
+}));
+
+function translateEnglishText(value) {
+    const text = String(value ?? '');
+    const exact = ENGLISH_UI_TEXT.get(text.trim());
+    if (exact) return text.replace(text.trim(), exact);
+    let translated = text;
+    for (const [source, target] of [...ENGLISH_UI_TEXT.entries()].sort((a, b) => b[0].length - a[0].length)) {
+        if (translated.includes(source)) translated = translated.replaceAll(source, target);
+    }
+    return translated;
+}
+
+function localizeEnglishUi(root = document) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+        if (node.nodeValue && /[\u0600-\u06ff]/.test(node.nodeValue)) {
+            const translated = translateEnglishText(node.nodeValue);
+            if (translated !== node.nodeValue) node.nodeValue = translated;
+        }
+    }
+    root.querySelectorAll?.('[placeholder], [title], [aria-label], [data-keywords]').forEach(element => {
+        for (const attribute of ['placeholder', 'title', 'aria-label', 'data-keywords']) {
+            if (element.hasAttribute(attribute)) element.setAttribute(attribute, translateEnglishText(element.getAttribute(attribute)));
+        }
+    });
+}
 
 let currentUserRole = 'User';
 let currentUser = null;
@@ -64,6 +678,18 @@ function readStoredSession() {
     }
 }
 
+function getCurrentUserDisplayName() {
+    const fullName = currentUser?.fullName || currentUser?.username || 'User';
+    return /[\u0600-\u06FF]/.test(fullName)
+        ? (currentUser?.username || 'User')
+        : translateEnglishText(fullName);
+}
+
+function getCompanyDisplayName(value) {
+    const englishName = String(value || '').split(/[|•]/).map(part => part.trim()).find(part => /[A-Za-z]/.test(part));
+    return englishName || 'New Trina Company';
+}
+
 function applySession(session) {
     sessionToken = session.token;
     currentUser = session.user;
@@ -80,7 +706,7 @@ function applySession(session) {
     const fullNameEl = document.getElementById('topbarUserFullName');
     const roleEl = document.getElementById('topbarUserRole');
     const badge = document.getElementById('activeRoleBadge');
-    if (fullNameEl) fullNameEl.textContent = currentUser?.fullName || currentUser?.username || 'مستخدم';
+    if (fullNameEl) fullNameEl.textContent = getCurrentUserDisplayName();
     if (roleEl) roleEl.textContent = currentUserRole;
     if (badge) badge.textContent = ROLE_TITLES[currentUserRole] || currentUserRole;
 
@@ -95,7 +721,7 @@ function clearSession(showLogin = true, message = '') {
     localStorage.removeItem('ERP_USER_ROLE');
 
     if (showLogin) {
-        showLoginScreen(message || 'يجب تسجيل الدخول للمتابعة.');
+        showLoginScreen(message || 'Sign in to continue.');
     }
 }
 
@@ -120,12 +746,10 @@ function showLoginScreen(message = '') {
 
 function applyRolePermissions(role) {
     document.querySelectorAll('[data-role-allowed]').forEach(el => {
-        const allowed = (el.getAttribute('data-role-allowed') || '')
-            .split(',')
-            .map(r => r.trim())
-            .filter(Boolean);
-        const canShow = allowed.length === 0 || role === 'Admin' || allowed.includes(role);
-        el.classList.toggle('hidden', !canShow);
+        el.classList.toggle('hidden', !isRoleAllowedForElement(el, role));
+    });
+    document.querySelectorAll('[data-permission-module][data-permission-action]').forEach(el => {
+        el.classList.toggle('hidden', !isRoleAllowedForElement(el, role));
     });
 
     const canViewMargins = role === 'Admin' || role === 'Accountant';
@@ -158,11 +782,11 @@ async function apiFetch(url, options = {}) {
 
     const response = await fetch(url, fetchOptions);
     if (response.status === 401 && !String(url).toLowerCase().includes('/auth/login')) {
-        clearSession(true, 'انتهت صلاحية الجلسة أو تم إلغاؤها. يرجى تسجيل الدخول مرة أخرى.');
+        clearSession(true, 'Your session expired or was revoked. Please sign in again.');
     }
     if (response.status === 403) {
         const error = await response.clone().json().catch(() => ({}));
-        showToast(error.message || 'ليس لديك صلاحية لتنفيذ هذا الإجراء أو الوصول إلى هذا الفرع.', 'error');
+        showToast(error.message || 'You are not allowed to perform this action or access this branch.', 'error');
     }
     return response;
 }
@@ -189,7 +813,7 @@ async function handleLoginSubmit(event) {
 
     if (!username || !password) {
         if (errorBox && errorText) {
-            errorText.textContent = 'يرجى إدخال اسم المستخدم (أو البريد الإلكتروني) وكلمة المرور.';
+            errorText.textContent = 'Enter your username (or email address) and password.';
             errorBox.classList.remove('hidden');
             errorBox.classList.add('flex');
         }
@@ -201,7 +825,7 @@ async function handleLoginSubmit(event) {
     const quickButtonDisabledStates = quickLoginButtons.map(button => button.disabled);
     if (submitButton) {
         submitButton.disabled = true;
-        submitButton.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>جارٍ تسجيل الدخول...</span>';
+        submitButton.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Signing in...</span>';
     }
     quickLoginButtons.forEach(button => { button.disabled = true; });
 
@@ -225,9 +849,11 @@ async function handleLoginSubmit(event) {
         });
 
         if (passwordInput) passwordInput.value = '';
-        showToast(`أهلاً ${currentUser?.fullName || username}`, 'success');
+        showToast(`Welcome, ${getCurrentUserDisplayName()}`, 'success');
         await loadBranches();
         if (!sessionToken) return;
+        await loadFrontendRolePermissions();
+        applyRolePermissions(currentUserRole);
         switchSection('dashboard');
     } catch (error) {
         if (errorBox && errorText) {
@@ -294,10 +920,12 @@ async function restoreSession() {
         });
 
         await loadBranches();
+        await loadFrontendRolePermissions();
+        applyRolePermissions(currentUserRole);
         switchSection('dashboard');
     } catch {
         clearSession(false);
-        showLoginScreen('انتهت صلاحية الجلسة. يرجى تسجيل الدخول مرة أخرى.');
+        showLoginScreen('Your session expired. Please sign in again.');
     }
 }
 
@@ -309,7 +937,7 @@ async function loadBranches() {
         const response = await apiFetch(`${API_URL}/Branches?isActive=true`);
         if (!response.ok) {
             const data = await response.json().catch(() => ({}));
-            throw new Error(data.message || `تعذر تحميل الفروع (HTTP ${response.status}).`);
+            throw new Error(data.message || `Could not load branches (HTTP ${response.status}).`);
         }
         globalBranches = await response.json();
 
@@ -319,7 +947,7 @@ async function loadBranches() {
         const selected = currentBranchId;
         const allBranchesLabel = currentUserRole === 'Admin' ? 'كل الفروع' : 'كل الفروع المصرح بها';
         select.innerHTML = `<option value="">${allBranchesLabel}</option>` + globalBranches
-            .map(b => `<option value="${b.branchID}">${escapeHtml(b.code)} - ${escapeHtml(b.nameAr)}</option>`)
+            .map(b => `<option value="${b.branchID}">${escapeHtml(b.code)} - ${escapeHtml(b.nameEn || b.nameAr)}</option>`)
             .join('');
 
         const hasSelected = selected && globalBranches.some(b => Number(b.branchID) === Number(selected));
@@ -337,7 +965,7 @@ async function loadBranches() {
     } catch (error) {
         console.warn('Unable to load branches', error);
         globalBranches = [];
-        showToast(error.message || 'تعذر تحميل الفروع المصرح بها.', 'error');
+        showToast(error.message || 'Could not load your authorized branches.', 'error');
     }
 }
 
@@ -360,8 +988,8 @@ function setActiveBranch(value) {
 
     const branch = globalBranches.find(b => Number(b.branchID) === Number(currentBranchId));
     showToast(branch
-        ? `تم تطبيق فلتر الفرع: ${branch.nameAr}`
-        : currentUserRole === 'Admin' ? 'تم عرض بيانات كل الفروع' : 'تم عرض بيانات الفروع المصرح بها', 'success');
+        ? `Branch filter applied: ${branch.nameEn || branch.nameAr}`
+        : currentUserRole === 'Admin' ? 'Showing all branches.' : 'Showing your authorized branches.', 'success');
     refreshCurrentSection();
 }
 
@@ -403,6 +1031,10 @@ let globalWarehouses = [];
 let globalCostCenters = [];
 let globalAccounts = [];
 let globalUsers = [];
+let globalRolePermissionMatrix = [];
+let parsedImportRows = [];
+let parsedImportRowNumbers = [];
+let importPreviewPassed = false;
 let globalInvoices = [];
 let globalSalesOrders = [];
 let globalSuppliers = [];
@@ -448,6 +1080,7 @@ let stockChartInst = null;
 let statusChartInst = null;
 let warehouseChartInst = null;
 let financeTrendChartInst = null;
+let branchPerformanceChartInst = null;
 let financeBreakdownChartInst = null;
 let forecastChartInst = null;
 
@@ -458,6 +1091,7 @@ let lastToastAt = 0;
 function showToast(message, type = 'success') {
     const container = document.getElementById('toastContainer');
     if (!container) return;
+    message = translateEnglishText(message);
     const signature = `${type}:${String(message)}`;
     if (signature === lastToastSignature && Date.now() - lastToastAt < 1000) return;
     lastToastSignature = signature;
@@ -491,21 +1125,22 @@ function escapeHtml(value) {
 
 function formatCurrency(value, currency = globalSettings.currencySymbol || 'د.ك') {
     const amount = Number(value);
+    const currencyCode = { 'د.ك': 'KWD', 'ر.س': 'SAR', 'ج.م': 'EGP' }[currency] || currency || 'KWD';
     const formatted = Number.isFinite(amount)
         ? amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 })
         : '0.00';
-    return `${formatted} ${currency}`;
+    return `${formatted} ${currencyCode}`;
 }
 
 async function getApiErrorMessage(response, fallback) {
     const error = await response.json().catch(() => ({}));
-    return error.message || error.title || fallback;
+    return translateEnglishText(error.message || error.title || fallback);
 }
 
 function setStatusMessage(elementId, message = '', isError = false) {
     const element = document.getElementById(elementId);
     if (!element) return;
-    element.textContent = message;
+    element.textContent = translateEnglishText(message);
     element.classList.toggle('hidden', !message);
     element.classList.toggle('text-rose-700', Boolean(message) && isError);
     element.classList.toggle('text-slate-500', Boolean(message) && !isError);
@@ -543,11 +1178,11 @@ function renderPaginationControls(containerId, items, stateKey, changeFnName) {
     const { current, size } = pageState[stateKey];
     const totalPages = Math.ceil(total / size) || 1;
     container.innerHTML = `
-        <span>عرض ${(current - 1) * size + 1} إلى ${Math.min(current * size, total)} من أصل ${total} سجل</span>
+        <span>Showing ${(current - 1) * size + 1}–${Math.min(current * size, total)} of ${total} records</span>
         <div class="flex gap-1.5">
-            <button type="button" onclick="${changeFnName}(${current - 1})" ${current <= 1 ? 'disabled' : ''} class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded-lg text-xs">السابق</button>
+            <button type="button" onclick="${changeFnName}(${current - 1})" ${current <= 1 ? 'disabled' : ''} class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded-lg text-xs">Previous</button>
             <span class="px-3 py-1 bg-slate-900 border border-slate-800 rounded-lg text-xs font-mono font-bold">${current} / ${totalPages}</span>
-            <button type="button" onclick="${changeFnName}(${current + 1})" ${current >= totalPages ? 'disabled' : ''} class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded-lg text-xs">التالي</button>
+            <button type="button" onclick="${changeFnName}(${current + 1})" ${current >= totalPages ? 'disabled' : ''} class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 rounded-lg text-xs">Next</button>
         </div>`;
 }
 
@@ -556,16 +1191,17 @@ function switchSection(sectionId, options = {}) {
     const activeSection = document.getElementById(`section-${sectionId}`);
     if (!activeSection) return;
     if (!isRoleAllowedForElement(activeSection)) {
-        showToast('ليس لديك صلاحية لفتح هذه الوحدة.', 'error');
+        showToast('You do not have permission to open this module.', 'error');
         return;
     }
 
-    const sections = ['dashboard', 'sales', 'coa', 'statements', 'finance', 'customers', 'products', 'warehouses', 'stock', 'pricing', 'forecast', 'costcenters', 'audit', 'settings', 'users'];
+    const sections = ['dashboard', 'sales', 'salesreps', 'coa', 'statements', 'finance', 'customers', 'products', 'warehouses', 'stock', 'pricing', 'forecast', 'purchases', 'hr', 'imports', 'costcenters', 'audit', 'settings', 'users'];
     sections.forEach(sec => {
         const el = document.getElementById(`section-${sec}`);
         if (el) el.classList.add('hidden');
         const btn = document.getElementById(`nav-${sec}`);
-        if (btn) btn.className = "w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/60 transition-all";
+        if (btn?.classList.contains('side-nav-link')) btn.classList.remove('is-active');
+        else if (btn) btn.className = "w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/60 transition-all";
     });
 
     activeSection.classList.remove('hidden');
@@ -573,25 +1209,30 @@ function switchSection(sectionId, options = {}) {
 
     const activeBtn = document.getElementById(`nav-${sectionId}`);
     if (activeBtn) {
-        activeBtn.className = "w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-bold transition-all bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-lg shadow-indigo-600/25";
+        if (activeBtn.classList.contains('side-nav-link')) activeBtn.classList.add('is-active');
+        else activeBtn.className = "w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-bold transition-all bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-lg shadow-indigo-600/25";
     }
 
     const crumbs = {
-        dashboard: ['نظرة عامة', 'لوحة القيادة الرئيسية'],
-        sales: ['المبيعات', 'الفواتير والمستندات التجارية'],
-        coa: ['المحاسبة', 'دليل الحسابات'],
-        statements: ['التقارير', 'القوائم المالية'],
-        finance: ['المحاسبة', 'دفتر اليومية'],
-        customers: ['المبيعات', 'العملاء والذمم'],
-        products: ['المخزون', 'الأصناف والأسعار'],
-        warehouses: ['المخزون', 'المستودعات'],
-        stock: ['المخزون', 'حركات المخزون'],
-        pricing: ['المخزون', 'مصفوفة الأسعار'],
-        forecast: ['التقارير', 'التوقعات المالية'],
-        costcenters: ['المحاسبة', 'مراكز التكلفة'],
-        audit: ['الرقابة', 'سجل التدقيق'],
-        settings: ['النظام', 'إعدادات المنشأة'],
-        users: ['الرقابة', 'المستخدمون والصلاحيات']
+        dashboard: ['Workspace', 'Executive Dashboard'],
+        sales: ['Commercial', 'Sales Hub'],
+        salesreps: ['Commercial', 'Sales Representative Performance'],
+        coa: ['Accounting', 'Chart of Accounts'],
+        statements: ['Accounting', 'Financial Statements'],
+        finance: ['Accounting', 'Journal Entries'],
+        customers: ['Commercial', 'Customers and Receivables'],
+        products: ['Supply Chain', 'Product Catalog'],
+        warehouses: ['Supply Chain', 'Warehouses'],
+        stock: ['Supply Chain', 'Inventory and Stock Movements'],
+        pricing: ['Commercial', 'Pricing Matrix'],
+        forecast: ['Insights', 'Financial Forecasting'],
+        purchases: ['Supply Chain', 'Purchases and Suppliers'],
+        hr: ['People', 'Employees and Payroll'],
+        imports: ['Administration', 'Data Import and Test Data'],
+        costcenters: ['Accounting', 'Cost Centers'],
+        audit: ['Administration', 'Audit Trail'],
+        settings: ['Administration', 'Company Settings'],
+        users: ['Administration', 'Users and Permissions']
     };
     const crumb = crumbs[sectionId] || ['النظام', sectionId];
     const cat = document.getElementById('breadcrumbCategory');
@@ -610,6 +1251,10 @@ function switchSection(sectionId, options = {}) {
     if (sectionId === 'stock') loadStockModule();
     if (sectionId === 'pricing') loadPricingMatrix();
     if (sectionId === 'forecast') loadFinanceForecast();
+    if (sectionId === 'purchases') loadPurchasesModule();
+    if (sectionId === 'hr') loadHrModule();
+    if (sectionId === 'imports') initializeImportCenter();
+    if (sectionId === 'salesreps') loadSalesRepPerformance();
     if (sectionId === 'sales') {
         if (options.docType) {
             const docFilter = document.getElementById('filterDocType');
@@ -662,12 +1307,32 @@ function handleHubOverlayClick(event) {
     }
 }
 
-function isRoleAllowedForElement(element) {
+function isRoleAllowedForElement(element, role = currentUserRole) {
+    if (element.getAttribute('data-admin-only') === 'true' && role !== 'Admin') return false;
+    const module = element.getAttribute('data-permission-module');
+    const action = element.getAttribute('data-permission-action');
+    if (module && action && globalRolePermissionMatrix.length) {
+        const permission = globalRolePermissionMatrix.find(row =>
+            row.role === role && row.module === module && row.action === action);
+        if (permission) return !!permission.isAllowed;
+    }
+
     const allowed = (element.getAttribute('data-role-allowed') || '')
         .split(',')
         .map(r => r.trim())
         .filter(Boolean);
-    return allowed.length === 0 || currentUserRole === 'Admin' || allowed.includes(currentUserRole);
+    return allowed.length === 0 || role === 'Admin' || allowed.includes(role);
+}
+
+async function loadFrontendRolePermissions() {
+    try {
+        const response = await apiFetch(`${API_URL}/RolePermissions`);
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'تعذر تحميل صلاحيات الدور الحالي.'));
+        globalRolePermissionMatrix = await response.json();
+    } catch (error) {
+        console.error(error);
+        showToast(error.message || 'تعذر تحميل صلاحيات الدور الحالي.', 'error');
+    }
 }
 
 function filterModulesHub() {
@@ -696,6 +1361,17 @@ function filterModulesHub() {
 function navigateFromHub(sectionId, options = {}) {
     closeModulesHub();
     switchSection(sectionId, options);
+}
+
+function openGlobalSearch() {
+    const globalSearch = document.getElementById('globalSearch');
+    const hubSearch = document.getElementById('modulesHubSearch');
+    const overlay = document.getElementById('modulesHubOverlay');
+    if (!overlay || !hubSearch) return;
+    if (overlay.classList.contains('hidden')) toggleModulesHub();
+    hubSearch.value = globalSearch?.value || '';
+    filterModulesHub();
+    hubSearch.focus();
 }
 
 document.addEventListener('keydown', event => {
@@ -786,16 +1462,15 @@ function renderCoaTree(all) {
                         ${hasKids ? '<i class="fa-solid fa-folder-tree text-indigo-400"></i>' : '<i class="fa-regular fa-file-lines text-slate-400"></i>'}
                     </span>
                     <span class="font-mono text-xs font-bold text-indigo-300 tracking-wider">${node.accountCode}</span>
-                    <span class="text-sm font-bold text-white">${node.accountNameAr}</span>
-                    <span class="text-xs text-slate-500 font-sans hidden sm:inline">(${node.accountNameEn || '-'})</span>
+                    <span class="text-sm font-bold text-white">${escapeHtml(node.accountNameEn || node.accountNameAr)}</span>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass}">${node.accountType}</span>
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${node.normalBalance === 'Debit' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'}">${node.normalBalance === 'Debit' ? 'طبيعة مدينة' : 'طبيعة دائنة'}</span>
-                    ${!node.isPostingAllowed ? '<span class="px-1.5 py-0.5 rounded text-[9px] bg-slate-800 text-slate-400 font-bold">تجميعي</span>' : '<span class="px-1.5 py-0.5 rounded text-[9px] bg-emerald-500/20 text-emerald-300 font-bold">يقبل القيود</span>'}
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${node.normalBalance === 'Debit' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'}">${node.normalBalance === 'Debit' ? 'Debit balance' : 'Credit balance'}</span>
+                    ${!node.isPostingAllowed ? '<span class="px-1.5 py-0.5 rounded text-[9px] bg-slate-800 text-slate-400 font-bold">Group</span>' : '<span class="px-1.5 py-0.5 rounded text-[9px] bg-emerald-500/20 text-emerald-300 font-bold">Posting enabled</span>'}
                 </div>
                 <div class="flex items-center gap-2">
-                    <button type="button" onclick="openAccountModal(null, ${node.accountID})" class="text-xs bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20 border border-indigo-500/20 px-2 py-1 rounded-lg font-bold" title="إضافة حساب فرعي">+ فرعي</button>
-                    <button type="button" onclick="openAccountModal(${node.accountID})" class="text-xs bg-slate-800 text-slate-300 hover:text-white px-2 py-1 rounded-lg font-bold">تعديل</button>
-                    <button type="button" onclick="deleteAccount(${node.accountID})" class="text-xs bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 px-2 py-1 rounded-lg font-bold">حذف</button>
+                    <button type="button" onclick="openAccountModal(null, ${node.accountID})" class="text-xs bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20 border border-indigo-500/20 px-2 py-1 rounded-lg font-bold" title="Add child account">+ Child</button>
+                    <button type="button" onclick="openAccountModal(${node.accountID})" class="text-xs bg-slate-800 text-slate-300 hover:text-white px-2 py-1 rounded-lg font-bold">Edit</button>
+                    <button type="button" onclick="deleteAccount(${node.accountID})" class="text-xs bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 px-2 py-1 rounded-lg font-bold">Delete</button>
                 </div>
             </div>
         </div>`;
@@ -819,7 +1494,7 @@ function renderCoaTable(list) {
         tbody.innerHTML = paged.map(a => `
             <tr class="hover:bg-slate-900/60 border-b border-slate-800/40">
                 <td class="p-3 font-mono font-bold text-indigo-400">${a.accountCode}</td>
-                <td class="p-3 text-white font-bold">${a.accountNameAr}</td>
+                <td class="p-3 text-white font-bold">${escapeHtml(a.accountNameEn || a.accountNameAr)}</td>
                 <td class="p-3 text-slate-400 text-xs font-sans">${a.accountNameEn || '-'}</td>
                 <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border border-slate-700 bg-slate-800">${a.accountType}</span></td>
                 <td class="p-3 text-xs font-bold ${a.normalBalance === 'Debit' ? 'text-emerald-400' : 'text-amber-400'}">${a.normalBalance}</td>
@@ -841,7 +1516,7 @@ function changeCoaPage(p) {
 function openAccountModal(accountId = null, parentAccountId = null) {
     const parentSelect = document.getElementById('accParentId');
     parentSelect.innerHTML = '<option value="">-- حساب رئيسي مستقل (لا يوجد أصل) --</option>' + 
-        globalAccounts.map(a => `<option value="${a.accountID}">${a.accountCode} - ${a.accountNameAr}</option>`).join('');
+        globalAccounts.map(a => `<option value="${a.accountID}">${escapeHtml(a.accountCode)} - ${escapeHtml(a.accountNameEn || a.accountNameAr)}</option>`).join('');
 
     if (accountId) {
         const a = globalAccounts.find(x => x.accountID === accountId);
@@ -970,27 +1645,27 @@ async function loadFinancialStatements() {
 
     const refreshButton = document.getElementById('btnRefreshStatements');
     if (refreshButton) refreshButton.disabled = true;
-    setStatusMessage('statementsStatus', 'جارٍ تحميل التقرير المالي...');
+    setStatusMessage('statementsStatus', 'Loading the financial statement...');
     try {
         if (statementSubTab === 'tb') {
             const res = await apiFetch(`${API_URL}/Finance/TrialBalance?${params}`);
-            if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر تحميل ميزان المراجعة.'));
+            if (!res.ok) throw new Error(await getApiErrorMessage(res, 'Could not load the trial balance.'));
             renderTrialBalance(await res.json());
         } else if (statementSubTab === 'is') {
             const res = await apiFetch(`${API_URL}/Finance/IncomeStatement?${params}`);
-            if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر تحميل قائمة الدخل.'));
+            if (!res.ok) throw new Error(await getApiErrorMessage(res, 'Could not load the income statement.'));
             renderIncomeStatement(await res.json());
         } else {
             const asOf = end || new Date().toISOString().slice(0, 10);
             const res = await apiFetch(`${API_URL}/Finance/BalanceSheet?asOfDate=${encodeURIComponent(asOf)}`);
-            if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر تحميل الميزانية العمومية.'));
+            if (!res.ok) throw new Error(await getApiErrorMessage(res, 'Could not load the balance sheet.'));
             renderBalanceSheet(await res.json());
         }
-        setStatusMessage('statementsStatus', 'تم تحميل التقرير وفق الفترة والفرع المحددين.');
+        setStatusMessage('statementsStatus', 'Report loaded for the selected date range and branch.');
     } catch (error) {
         console.error(error);
-        const label = statementSubTab === 'tb' ? 'ميزان المراجعة' : statementSubTab === 'is' ? 'قائمة الدخل' : 'الميزانية العمومية';
-        setStatusMessage('statementsStatus', error.message || `تعذر تحميل ${label}.`, true);
+        const label = statementSubTab === 'tb' ? 'trial balance' : statementSubTab === 'is' ? 'income statement' : 'balance sheet';
+        setStatusMessage('statementsStatus', error.message || `Could not load the ${label}.`, true);
     } finally {
         if (refreshButton) refreshButton.disabled = false;
     }
@@ -1002,17 +1677,17 @@ function renderTrialBalance(data) {
     if (!tbody) return;
 
     if (!data.accounts || data.accounts.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" class="p-8 text-center text-slate-500 font-semibold">لا توجد حركات في الفترة المحددة</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="p-8 text-center text-slate-500 font-semibold">No activity for the selected period</td></tr>`;
     } else {
         tbody.innerHTML = data.accounts.map(a => `
             <tr class="hover:bg-slate-900/60 border-b border-slate-800/40">
                 <td class="p-3 font-mono font-bold text-indigo-400">${a.accountCode}</td>
-                <td class="p-3 text-white font-bold">${a.accountNameAr}</td>
+                <td class="p-3 text-white font-bold">${escapeHtml(a.accountNameEn || a.accountNameAr)}</td>
                 <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] bg-slate-800 text-slate-400 font-bold">${a.accountType}</span></td>
                 <td class="p-3 text-xs font-mono" dir="ltr">${a.openingDebit > 0 ? formatCurrency(a.openingDebit) : '-'} / ${a.openingCredit > 0 ? formatCurrency(a.openingCredit) : '-'}</td>
                 <td class="p-3 text-xs font-mono text-emerald-400" dir="ltr">${a.periodDebit > 0 ? formatCurrency(a.periodDebit) : '-'}</td>
                 <td class="p-3 text-xs font-mono text-amber-400" dir="ltr">${a.periodCredit > 0 ? formatCurrency(a.periodCredit) : '-'}</td>
-                <td class="p-3 text-xs font-mono font-bold ${a.endingDebit > 0 ? 'text-emerald-400' : 'text-amber-400'}" dir="ltr">${a.endingDebit > 0 ? `${formatCurrency(a.endingDebit)} (مدين)` : `${formatCurrency(a.endingCredit)} (دائن)`}</td>
+                <td class="p-3 text-xs font-mono font-bold ${a.endingDebit > 0 ? 'text-emerald-400' : 'text-amber-400'}" dir="ltr">${a.endingDebit > 0 ? `${formatCurrency(a.endingDebit)} (Debit)` : `${formatCurrency(a.endingCredit)} (Credit)`}</td>
             </tr>`).join('');
     }
 
@@ -1021,10 +1696,10 @@ function renderTrialBalance(data) {
     const badge = document.getElementById('tbBalancedBadge');
     if (data.isBalanced) {
         badge.className = 'px-3 py-1 rounded-xl text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5';
-        badge.innerHTML = '<i class="fa-solid fa-circle-check"></i> الميزان متزن تماماً (Debit = Credit)';
+        badge.innerHTML = '<i class="fa-solid fa-circle-check"></i> Balanced (Debit = Credit)';
     } else {
         badge.className = 'px-3 py-1 rounded-xl text-xs font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center gap-1.5';
-        badge.textContent = `غير متزن (الفرق: ${formatCurrency(Math.abs(data.totalDebit - data.totalCredit))})`;
+        badge.textContent = `Out of balance (difference: ${formatCurrency(Math.abs(data.totalDebit - data.totalCredit))})`;
     }
 }
 
@@ -1033,10 +1708,10 @@ function renderIncomeStatement(data) {
     document.getElementById('isTotalRevenue').innerText = formatCurrency(data.totalRevenue);
     document.getElementById('isTotalCogs').innerText = formatCurrency(data.totalCogs);
     document.getElementById('isGrossProfit').innerText = formatCurrency(data.grossProfit);
-    document.getElementById('isGrossMargin').innerText = `هامش مجمل الربح: ${data.grossMarginPercent}%`;
+    document.getElementById('isGrossMargin').innerText = `Gross Margin: ${data.grossMarginPercent}%`;
     document.getElementById('isTotalExpenses').innerText = formatCurrency(data.totalOperatingExpenses);
     document.getElementById('isNetIncome').innerText = formatCurrency(data.netIncome);
-    document.getElementById('isNetMargin').innerText = `هامش صافي الربح: ${data.netProfitMarginPercent}%`;
+    document.getElementById('isNetMargin').innerText = `Net Profit Margin: ${data.netProfitMarginPercent}%`;
 
     const netBox = document.getElementById('isNetBox');
     if (netBox) {
@@ -1046,23 +1721,23 @@ function renderIncomeStatement(data) {
     const revList = document.getElementById('isRevenueList');
     revList.innerHTML = (data.revenues && data.revenues.length) ? data.revenues.map(r => `
         <div class="flex justify-between py-2 border-b border-slate-800/60 text-xs">
-            <span class="text-slate-300 font-bold">${r.accountCode} - ${r.accountName}</span>
+            <span class="text-slate-300 font-bold">${r.accountCode} - ${escapeHtml(r.accountNameEn || r.accountName)}</span>
             <span class="font-mono text-emerald-400 font-bold" dir="ltr">${formatCurrency(r.amount)}</span>
-        </div>`).join('') : '<p class="text-slate-500 text-xs py-2">لا توجد بنود إيرادات</p>';
+        </div>`).join('') : '<p class="text-slate-500 text-xs py-2">No revenue items</p>';
 
     const cogsList = document.getElementById('isCogsList');
     cogsList.innerHTML = (data.costOfGoodsSold && data.costOfGoodsSold.length) ? data.costOfGoodsSold.map(c => `
         <div class="flex justify-between py-2 border-b border-slate-800/60 text-xs">
-            <span class="text-slate-300 font-bold">${c.accountCode} - ${c.accountName}</span>
+            <span class="text-slate-300 font-bold">${c.accountCode} - ${escapeHtml(c.accountNameEn || c.accountName)}</span>
             <span class="font-mono text-amber-400 font-bold" dir="ltr">${formatCurrency(c.amount)}</span>
-        </div>`).join('') : '<p class="text-slate-500 text-xs py-2">لا توجد تكلفة بضاعة مباعة</p>';
+        </div>`).join('') : '<p class="text-slate-500 text-xs py-2">No cost of goods sold</p>';
 
     const expList = document.getElementById('isExpenseList');
     expList.innerHTML = (data.operatingExpenses && data.operatingExpenses.length) ? data.operatingExpenses.map(e => `
         <div class="flex justify-between py-2 border-b border-slate-800/60 text-xs">
-            <span class="text-slate-300 font-bold">${e.accountCode} - ${e.accountName}</span>
+            <span class="text-slate-300 font-bold">${e.accountCode} - ${escapeHtml(e.accountNameEn || e.accountName)}</span>
             <span class="font-mono text-rose-400 font-bold" dir="ltr">${formatCurrency(e.amount)}</span>
-        </div>`).join('') : '<p class="text-slate-500 text-xs py-2">لا توجد مصروفات تشغيلية</p>';
+        </div>`).join('') : '<p class="text-slate-500 text-xs py-2">No operating expenses</p>';
 }
 
 function renderBalanceSheet(data) {
@@ -1083,10 +1758,10 @@ function renderBalanceSheet(data) {
     if (badge) {
         if (data.isBalanced) {
             badge.className = 'px-3 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200';
-            badge.textContent = 'الميزانية متزنة (الأصول = الالتزامات + حقوق الملكية)';
+            badge.textContent = 'Balanced (Assets = Liabilities + Equity)';
         } else {
             badge.className = 'px-3 py-1 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200';
-            badge.textContent = `غير متزنة — الفرق: ${fmt(data.difference)}`;
+            badge.textContent = `Out of balance — difference: ${fmt(data.difference)}`;
         }
     }
 
@@ -1094,12 +1769,12 @@ function renderBalanceSheet(data) {
         const container = document.getElementById(containerId);
         if (!container) return;
         if (!items || items.length === 0) {
-            container.innerHTML = '<p class="text-slate-500 text-xs py-2">لا توجد بنود في هذا القسم</p>';
+            container.innerHTML = '<p class="text-slate-500 text-xs py-2">No items in this section</p>';
             return;
         }
         container.innerHTML = items.map(item => `
             <div class="flex justify-between gap-3 py-2 border-b border-slate-100 text-xs">
-                <span class="text-slate-700 font-bold">${item.accountCode} - ${item.accountName}</span>
+                <span class="text-slate-700 font-bold">${item.accountCode} - ${escapeHtml(item.accountNameEn || item.accountName)}</span>
                 <span class="font-mono font-black ${amountClass}">${fmt(item.amount)}</span>
             </div>`).join('');
     };
@@ -1329,6 +2004,7 @@ async function reverseJournalVoucher(id) {
 // 4. COMMERCIAL INVOICES & SALES CYCLE ENGINE
 // =========================================================================
 let currentInvoiceLines = [];
+let invoicePricingCustomerId = null;
 let printFormatMode = 'A4'; // 'A4' or 'thermal'
 let currentActivePrintData = null;
 
@@ -1368,9 +2044,9 @@ function updateInvoiceStats(list) {
     const elDue = document.getElementById('invStatsTotalDue');
     const elCount = document.getElementById('invStatsCount');
 
-    if (elSales) elSales.innerText = `${totalSales.toFixed(2)} ${globalSettings.currencySymbol}`;
-    if (elPaid) elPaid.innerText = `${totalPaid.toFixed(2)} ${globalSettings.currencySymbol}`;
-    if (elDue) elDue.innerText = `${totalDue.toFixed(2)} ${globalSettings.currencySymbol}`;
+    if (elSales) elSales.innerText = formatCurrency(totalSales);
+    if (elPaid) elPaid.innerText = formatCurrency(totalPaid);
+    if (elDue) elDue.innerText = formatCurrency(totalDue);
     if (elCount) elCount.innerText = list.length;
 }
 
@@ -1390,10 +2066,10 @@ function renderInvoices(list) {
                 'CreditNote': 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
             };
             const typeLabels = {
-                'Invoice': 'فاتورة مبيعات',
-                'Quotation': 'عرض سعر',
-                'SalesOrder': 'أمر بيع',
-                'CreditNote': 'إشعار دائن (مرتجع)'
+                'Invoice': 'Sales Invoice',
+                'Quotation': 'Quote',
+                'SalesOrder': 'Sales Order',
+                'CreditNote': 'Credit Note (Return)'
             };
 
             const statusBadges = {
@@ -1404,11 +2080,11 @@ function renderInvoices(list) {
                 'Voided/Returned': 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
             };
             const statusLabels = {
-                'Paid': 'مدفوعة بالكامل',
-                'Partially Paid': 'مسددة جزئياً',
-                'Issued': 'صادرة ومعتمدة',
-                'Draft': 'مسودة',
-                'Voided/Returned': 'مرتجعة / ملغاة'
+                'Paid': 'Paid',
+                'Partially Paid': 'Partially Paid',
+                'Issued': 'Issued',
+                'Draft': 'Draft',
+                'Voided/Returned': 'Returned / Voided'
             };
 
             const dateStr = i.issueDate ? new Date(i.issueDate).toISOString().slice(0, 10) : '-';
@@ -1418,7 +2094,7 @@ function renderInvoices(list) {
                 <td class="p-3 font-mono font-black text-indigo-300">#${i.invoiceID}</td>
                 <td class="p-3">
                     <span class="font-mono font-bold text-white block">${i.invoiceNumber}</span>
-                    ${i.referenceNumber ? `<span class="text-[10px] text-slate-500 font-mono">أصل: ${i.referenceNumber}</span>` : ''}
+                    ${i.referenceNumber ? `<span class="text-[10px] text-slate-500 font-mono">Original: ${escapeHtml(i.referenceNumber)}</span>` : ''}
                 </td>
                 <td class="p-3">
                     <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${typeBadges[i.documentType] || ''}">${typeLabels[i.documentType] || i.documentType}</span>
@@ -1430,18 +2106,18 @@ function renderInvoices(list) {
                 <td class="p-3 font-mono text-xs text-slate-400">${dateStr}</td>
                 <td class="p-3 font-mono text-xs">${i.paymentTerms}</td>
                 <td class="p-3">
-                    <span class="font-mono font-bold text-emerald-400 block">${i.grandTotal.toFixed(2)} ${globalSettings.currencySymbol}</span>
-                    ${i.remainingBalance > 0 ? `<span class="text-[10px] font-mono text-amber-400">متبقي: ${i.remainingBalance.toFixed(2)}</span>` : '<span class="text-[10px] text-emerald-500 font-bold">خالص</span>'}
+                    <span class="font-mono font-bold text-emerald-400 block">${formatCurrency(i.grandTotal, globalSettings.currencySymbol)}</span>
+                    ${i.remainingBalance > 0 ? `<span class="text-[10px] font-mono text-amber-400">Remaining: ${formatCurrency(i.remainingBalance, globalSettings.currencySymbol)}</span>` : '<span class="text-[10px] text-emerald-500 font-bold">Paid in full</span>'}
                 </td>
                 <td class="p-3">
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${statusBadges[i.status] || ''}">${statusLabels[i.status] || i.status}</span>
                 </td>
                 <td class="p-3 text-center space-x-1 space-x-reverse whitespace-nowrap">
-                    <button type="button" onclick="previewCommercialInvoice(${i.invoiceID})" class="bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 border border-blue-500/20 px-2 py-1 rounded-lg text-xs font-bold" title="معاينة وطباعة A4 / حراري"><i class="fa-solid fa-print"></i></button>
-                    ${i.documentType === 'Quotation' ? `<button type="button" onclick="convertDocument(${i.invoiceID}, 'SalesOrder')" class="bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20 border border-indigo-500/20 px-2 py-1 rounded-lg text-xs font-bold" title="تحويل لأمر بيع"><i class="fa-solid fa-arrow-turn-right"></i> أمر بيع</button>` : ''}
-                    ${i.documentType === 'SalesOrder' ? `<button type="button" onclick="convertDocument(${i.invoiceID}, 'Invoice')" class="bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 border border-emerald-500/20 px-2 py-1 rounded-lg text-xs font-bold" title="تحويل لفاتورة رسمية"><i class="fa-solid fa-check-double"></i> فوترة</button>` : ''}
-                    ${(i.documentType === 'Invoice' && i.remainingBalance > 0) ? `<button type="button" onclick="openPaymentModal(${i.invoiceID}, '${i.invoiceNumber}', ${i.remainingBalance})" class="bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 border border-emerald-500/20 px-2 py-1 rounded-lg text-xs font-bold" title="تسجيل سداد"><i class="fa-solid fa-hand-holding-dollar"></i> سداد</button>` : ''}
-                    ${(i.documentType === 'Invoice' && i.status !== 'Voided/Returned') ? `<button type="button" onclick="createReturnFromInvoice(${i.invoiceID})" class="bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 px-2 py-1 rounded-lg text-xs font-bold" title="مرتجع مبيعات"><i class="fa-solid fa-rotate-left"></i> مرتجع</button>` : ''}
+                    <button type="button" onclick="previewCommercialInvoice(${i.invoiceID})" class="bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 border border-blue-500/20 px-2 py-1 rounded-lg text-xs font-bold" title="Preview and print"><i class="fa-solid fa-print"></i></button>
+                    ${i.documentType === 'Quotation' ? `<button type="button" onclick="convertDocument(${i.invoiceID}, 'SalesOrder')" class="bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20 border border-indigo-500/20 px-2 py-1 rounded-lg text-xs font-bold" title="Convert to sales order"><i class="fa-solid fa-arrow-turn-right"></i> Sales Order</button>` : ''}
+                    ${i.documentType === 'SalesOrder' ? `<button type="button" onclick="convertDocument(${i.invoiceID}, 'Invoice')" class="bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 border border-emerald-500/20 px-2 py-1 rounded-lg text-xs font-bold" title="Convert to invoice"><i class="fa-solid fa-check-double"></i> Invoice</button>` : ''}
+                    ${(i.documentType === 'Invoice' && i.remainingBalance > 0) ? `<button type="button" onclick="openPaymentModal(${i.invoiceID}, '${i.invoiceNumber}', ${i.remainingBalance})" class="bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 border border-emerald-500/20 px-2 py-1 rounded-lg text-xs font-bold" title="Record payment"><i class="fa-solid fa-hand-holding-dollar"></i> Payment</button>` : ''}
+                    ${(i.documentType === 'Invoice' && i.status !== 'Voided/Returned') ? `<button type="button" onclick="createReturnFromInvoice(${i.invoiceID})" class="bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 px-2 py-1 rounded-lg text-xs font-bold" title="Create sales return"><i class="fa-solid fa-rotate-left"></i> Return</button>` : ''}
                 </td>
             </tr>`;
         }).join('');
@@ -1456,7 +2132,20 @@ function changeInvoicesPage(p) {
 
 // Open Commercial Document Builder Modal
 async function openCommercialInvoiceModal(prefillType = 'Invoice', relatedInvoice = null) {
-    await Promise.all([loadCustomersTable(), loadProductsTable(), loadWarehousesTable()]);
+    try {
+        await Promise.all([
+            loadCustomersTable(),
+            loadProductsTable(),
+            loadWarehousesTable(),
+            loadProductPricesForInvoice().catch(error => {
+                globalProductPrices = [];
+                showToast(error.message || 'تعذر تحميل أسعار المصفوفة؛ ستُستخدم أسعار الأصناف الأساسية.', 'error');
+            })
+        ]);
+    } catch (error) {
+        showToast(error.message || 'تعذر تحميل بيانات إنشاء المستند.', 'error');
+        return;
+    }
     
     // Populate customers
     const custSelect = document.getElementById('cinvCustomer');
@@ -1475,6 +2164,9 @@ async function openCommercialInvoiceModal(prefillType = 'Invoice', relatedInvoic
     document.getElementById('cinvIssueDate').value = new Date().toISOString().slice(0, 10);
     document.getElementById('cinvDueDate').value = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
     document.getElementById('cinvPaymentTerms').value = 'Cash';
+    document.getElementById('cinvCurrencyCode').value = 'KWD';
+    document.getElementById('cinvExchangeRate').value = '1';
+    document.getElementById('cinvVatRate').value = '14';
     document.getElementById('cinvDiscountRate').value = '0';
     document.getElementById('cinvPaidAmount').value = '0';
     document.getElementById('cinvNotes').value = '';
@@ -1486,6 +2178,10 @@ async function openCommercialInvoiceModal(prefillType = 'Invoice', relatedInvoic
         document.getElementById('cinvRefNumber').value = relatedInvoice.invoiceNumber;
         document.getElementById('cinvRelatedId').value = relatedInvoice.invoiceID;
         document.getElementById('cinvCustomer').value = relatedInvoice.customerID;
+        document.getElementById('cinvCurrencyCode').value = relatedInvoice.currencyCode || 'KWD';
+        document.getElementById('cinvExchangeRate').value = String(relatedInvoice.exchangeRate || 1);
+        document.getElementById('cinvVatRate').value = String(relatedInvoice.taxRate ?? 14);
+        document.getElementById('cinvPaymentTerms').value = relatedInvoice.paymentTerms || 'Cash';
         currentInvoiceLines = (relatedInvoice.items || []).map(it => ({
             productId: it.productID,
             quantity: it.quantity,
@@ -1493,16 +2189,19 @@ async function openCommercialInvoiceModal(prefillType = 'Invoice', relatedInvoic
             costPrice: it.costPrice,
             discountRate: it.discountRate || 0,
             discountAmount: it.discountAmount || 0,
-            taxRate: it.taxRate || 14
+            priceTierUsed: it.priceTierUsed || 'Retail',
+            taxRate: it.taxRate ?? 14
         }));
     } else {
         document.getElementById('cinvRefNumber').value = '';
         document.getElementById('cinvRelatedId').value = '';
         currentInvoiceLines = [
-            { productId: globalProducts[0]?.productID || '', quantity: 1, unitPrice: globalProducts[0]?.unitPrice || 0, costPrice: globalProducts[0]?.costPrice || 0, discountRate: 0, discountAmount: 0, taxRate: 14 }
+            { productId: globalProducts[0]?.productID || '', quantity: 1, unitPrice: globalProducts[0]?.unitPrice || 0, costPrice: globalProducts[0]?.costPrice || 0, priceTierUsed: 'Retail', discountRate: 0, discountAmount: 0, taxRate: 14 }
         ];
     }
 
+    invoicePricingCustomerId = Number(document.getElementById('cinvCustomer').value || 0) || null;
+    if (!relatedInvoice) currentInvoiceLines.forEach((line, index) => updateInvoiceTierPrice(index));
     renderInvoiceLines();
     checkCustomerCreditLimit();
     document.getElementById('commercialInvoiceModal').classList.remove('hidden');
@@ -1515,6 +2214,7 @@ function addInvoiceLine() {
         quantity: 1,
         unitPrice: firstProd.unitPrice || 0,
         costPrice: firstProd.costPrice || 0,
+        priceTierUsed: 'Retail',
         discountRate: 0,
         discountAmount: 0,
         taxRate: 14
@@ -1543,7 +2243,7 @@ function renderInvoiceLines() {
         const lineGross = qty * unitPrice;
         const lineDiscount = line.discountRate > 0 ? (lineGross * line.discountRate / 100) : (line.discountAmount || 0);
         const lineTaxable = Math.max(0, lineGross - lineDiscount);
-        const lineTax = lineTaxable * ((line.taxRate || 14) / 100);
+        const lineTax = lineTaxable * ((line.taxRate ?? 14) / 100);
         const lineTotal = lineTaxable + lineTax;
         const lineMargin = unitPrice > 0 ? (((unitPrice - costPrice) / unitPrice) * 100).toFixed(1) : 0;
         const stockQty = prod.stockQuantity !== undefined ? prod.stockQuantity : 0;
@@ -1552,7 +2252,7 @@ function renderInvoiceLines() {
         <tr class="border-b border-slate-800/60">
             <td class="p-2 w-8 text-center font-mono text-xs text-slate-500">${idx + 1}</td>
             <td class="p-2">
-                <select onchange="updateInvoiceProduct(${idx}, this.value)" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white">
+                <select onchange="updateInvoiceProduct(${idx}, this.value)" class="erp-input w-full rounded-lg p-2 text-xs">
                     ${globalProducts.map(p => `<option value="${p.productID}" ${String(line.productId) === String(p.productID) ? 'selected' : ''}>${p.productName} (متاح: ${p.stockQuantity})</option>`).join('')}
                 </select>
                 <div class="flex items-center gap-2 mt-1 text-[10px]">
@@ -1561,6 +2261,11 @@ function renderInvoiceLines() {
                 </div>
             </td>
             <td class="p-2 w-24">
+                <select aria-label="فئة سعر البند ${idx + 1}" onchange="updateInvoiceTier(${idx}, this.value)" class="erp-input w-full rounded-lg p-2 text-xs">
+                    ${['Retail', 'Wholesale', 'Special', 'Custom'].map(tier => `<option value="${tier}" ${(line.priceTierUsed || 'Retail') === tier ? 'selected' : ''}>${tier}</option>`).join('')}
+                </select>
+            </td>
+            <td class="p-2 w-20">
                 <input type="number" min="1" step="1" value="${qty}" oninput="updateInvoiceLine(${idx}, 'quantity', this.value)" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white font-mono font-bold text-center">
             </td>
             <td class="p-2 w-28">
@@ -1590,7 +2295,80 @@ function updateInvoiceProduct(idx, prodId) {
         currentInvoiceLines[idx].productId = prod.productID;
         currentInvoiceLines[idx].unitPrice = prod.unitPrice;
         currentInvoiceLines[idx].costPrice = prod.costPrice;
+        updateInvoiceTierPrice(idx);
     }
+    renderInvoiceLines();
+}
+
+async function loadProductPricesForInvoice() {
+    const response = await apiFetch(`${API_URL}/ProductPrices`);
+    if (!response.ok) throw new Error(await getApiErrorMessage(response, 'تعذر تحميل أسعار المصفوفة للفواتير.'));
+    globalProductPrices = await response.json();
+}
+
+function updateInvoiceTier(idx, tier) {
+    if (!currentInvoiceLines[idx]) return;
+    currentInvoiceLines[idx].priceTierUsed = tier;
+    updateInvoiceTierPrice(idx);
+    renderInvoiceLines();
+}
+
+function updateInvoiceTierPrice(idx) {
+    const line = currentInvoiceLines[idx];
+    if (!line) return;
+    const product = globalProducts.find(item => Number(item.productID) === Number(line.productId));
+    if (!product) return;
+    const tier = line.priceTierUsed || 'Retail';
+    const customerId = Number(document.getElementById('cinvCustomer')?.value || 0) || null;
+    const warehouseId = Number(document.getElementById('cinvWarehouse')?.value || 0);
+    const branchId = Number(globalWarehouses.find(item => Number(item.warehouseID) === warehouseId)?.branchID || currentBranchId || 0) || null;
+    const currencyCode = document.getElementById('cinvCurrencyCode')?.value || 'KWD';
+    const targetRate = Number(document.getElementById('cinvExchangeRate')?.value || 1);
+    const sourceRates = { KWD: 1, SAR: 0.082, EGP: 0.0062, USD: 0.307 };
+    const matching = globalProductPrices
+        .filter(price => Number(price.productID) === Number(product.productID) &&
+            String(price.priceTier).toLowerCase() === tier.toLowerCase() &&
+            price.isActive !== false &&
+            (price.customerID == null || Number(price.customerID) === customerId) &&
+            (price.branchID == null || Number(price.branchID) === branchId))
+        .sort((left, right) =>
+            (Number(right.customerID != null) * 2 + Number(right.branchID != null)) -
+            (Number(left.customerID != null) * 2 + Number(left.branchID != null)));
+    if (tier === 'Custom') return;
+    if (matching.length) {
+        const sourceRate = sourceRates[String(matching[0].currencyCode || 'KWD').toUpperCase()];
+        const effectiveRate = Number.isFinite(targetRate) && targetRate > 0 ? targetRate : 1;
+        if (sourceRate) line.unitPrice = Math.round((Number(matching[0].unitPrice) * sourceRate / effectiveRate) * 1000) / 1000;
+        return;
+    }
+    line.unitPrice = Number(tier === 'Wholesale'
+        ? product.wholesalePrice ?? product.retailPrice ?? product.unitPrice
+        : tier === 'Special'
+            ? product.specialPrice ?? product.retailPrice ?? product.unitPrice
+            : product.retailPrice ?? product.unitPrice) || 0;
+}
+
+function onInvoiceCurrencyChange() {
+    const currency = document.getElementById('cinvCurrencyCode')?.value || 'KWD';
+    const defaultRates = { KWD: 1, SAR: 0.082, EGP: 0.0062, USD: 0.307 };
+    const rateInput = document.getElementById('cinvExchangeRate');
+    if (rateInput) rateInput.value = String(defaultRates[currency] || 1);
+    currentInvoiceLines.forEach((_, index) => updateInvoiceTierPrice(index));
+    renderInvoiceLines();
+}
+
+function onInvoiceExchangeRateChange() {
+    currentInvoiceLines.forEach((_, index) => updateInvoiceTierPrice(index));
+    renderInvoiceLines();
+}
+
+function applyHeaderVatRate(value) {
+    const rate = Number(value);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+        showToast('نسبة الضريبة يجب أن تكون من 0 إلى 100.', 'error');
+        return;
+    }
+    currentInvoiceLines.forEach(line => { line.taxRate = rate; });
     renderInvoiceLines();
 }
 
@@ -1611,7 +2389,7 @@ function calculateInvoiceTotals() {
         const gross = qty * price;
         const disc = l.discountRate > 0 ? (gross * l.discountRate / 100) : (l.discountAmount || 0);
         const taxable = Math.max(0, gross - disc);
-        const tax = taxable * ((l.taxRate || 14) / 100);
+        const tax = taxable * ((l.taxRate ?? 14) / 100);
 
         subtotal += gross;
         lineDiscounts += disc;
@@ -1631,17 +2409,35 @@ function calculateInvoiceTotals() {
     }
     const remaining = Math.max(0, grandTotal - paid);
 
-    document.getElementById('cinvSubtotal').innerText = `${subtotal.toFixed(2)} ${globalSettings.currencySymbol}`;
-    document.getElementById('cinvTotalDiscount').innerText = `${totalDiscount.toFixed(2)} ${globalSettings.currencySymbol}`;
-    document.getElementById('cinvTotalTax').innerText = `${totalTax.toFixed(2)} ${globalSettings.currencySymbol}`;
-    document.getElementById('cinvGrandTotal').innerText = `${grandTotal.toFixed(2)} ${globalSettings.currencySymbol}`;
-    document.getElementById('cinvRemaining').innerText = `${remaining.toFixed(2)} ${globalSettings.currencySymbol}`;
+    const currencyCode = document.getElementById('cinvCurrencyCode')?.value || 'KWD';
+    const currencySymbols = { KWD: 'د.ك', SAR: 'ر.س', EGP: 'ج.م', USD: '$' };
+    const currencySymbol = currencySymbols[currencyCode] || currencyCode;
+    document.getElementById('cinvSubtotal').innerText = formatCurrency(subtotal, currencySymbol);
+    document.getElementById('cinvTotalDiscount').innerText = formatCurrency(totalDiscount, currencySymbol);
+    document.getElementById('cinvTotalTax').innerText = formatCurrency(totalTax, currencySymbol);
+    document.getElementById('cinvGrandTotal').innerText = formatCurrency(grandTotal, currencySymbol);
+    document.getElementById('cinvRemaining').innerText = formatCurrency(remaining, currencySymbol);
+    const exchangeRate = Number(document.getElementById('cinvExchangeRate')?.value || 1);
+    const baseTotal = exchangeRate > 0 ? grandTotal * exchangeRate : 0;
+    const costTotal = currentInvoiceLines.reduce((sum, line) => {
+        const product = globalProducts.find(item => Number(item.productID) === Number(line.productId));
+        return sum + (Number(product?.costPrice) || 0) * (Number(line.quantity) || 0) * exchangeRate;
+    }, 0);
+    const baseTotalElement = document.getElementById('cinvBaseTotalKwd');
+    const profitElement = document.getElementById('cinvTotalProfitKwd');
+    if (baseTotalElement) baseTotalElement.innerText = formatCurrency(baseTotal, 'KWD');
+    if (profitElement) profitElement.innerText = formatCurrency(baseTotal - costTotal, 'KWD');
 
     checkCustomerCreditLimit(remaining);
 }
 
 async function checkCustomerCreditLimit(additionalAmount = 0) {
     const custId = parseInt(document.getElementById('cinvCustomer')?.value, 10);
+    if ((Number.isFinite(custId) ? custId : null) !== invoicePricingCustomerId) {
+        invoicePricingCustomerId = Number.isFinite(custId) ? custId : null;
+        currentInvoiceLines.forEach((_, index) => updateInvoiceTierPrice(index));
+        if (currentInvoiceLines.length) renderInvoiceLines();
+    }
     if (!custId) {
         document.getElementById('cinvCreditBadge').innerText = 'اختر العميل لمعاينة رصيده الائتماني';
         document.getElementById('cinvCreditWarningBox').classList.add('hidden');
@@ -1650,7 +2446,7 @@ async function checkCustomerCreditLimit(additionalAmount = 0) {
 
     try {
         const res = await apiFetch(`${API_URL}/Customers/${custId}/CreditStatus`);
-        if (!res.ok) return;
+        if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر التحقق من رصيد العميل الائتماني.'));
         const cs = await res.json();
 
         const badge = document.getElementById('cinvCreditBadge');
@@ -1669,7 +2465,7 @@ async function checkCustomerCreditLimit(additionalAmount = 0) {
             overrideBox.classList.add('hidden');
         }
     } catch (e) {
-        console.error(e);
+        showToast(e.message || 'تعذر التحقق من رصيد العميل الائتماني.', 'error');
     }
 }
 
@@ -1679,6 +2475,22 @@ async function handleCommercialInvoiceSubmit(e) {
     const whId = parseInt(document.getElementById('cinvWarehouse').value, 10);
     const ccVal = document.getElementById('cinvCostCenter').value;
     const relVal = document.getElementById('cinvRelatedId').value;
+    const exchangeRate = Number(document.getElementById('cinvExchangeRate').value);
+    if (!Number.isInteger(custId) || custId <= 0 || !Number.isInteger(whId) || whId <= 0) {
+        showToast('اختر العميل والمستودع قبل حفظ المستند.', 'error');
+        return;
+    }
+    if (!Number.isFinite(exchangeRate) || exchangeRate <= 0) {
+        showToast('سعر الصرف يجب أن يكون رقماً أكبر من صفر.', 'error');
+        return;
+    }
+    if (!currentInvoiceLines.length || currentInvoiceLines.some(line =>
+        !Number.isInteger(Number(line.productId)) ||
+        !Number.isInteger(Number(line.quantity)) || Number(line.quantity) <= 0 ||
+        !Number.isFinite(Number(line.unitPrice)) || Number(line.unitPrice) < 0)) {
+        showToast('تحقق من اختيار منتج صالح وإدخال كمية صحيحة وسعر غير سالب لكل بند.', 'error');
+        return;
+    }
 
     const payload = {
         documentType: document.getElementById('cinvDocType').value,
@@ -1686,7 +2498,12 @@ async function handleCommercialInvoiceSubmit(e) {
         relatedInvoiceID: relVal ? parseInt(relVal, 10) : null,
         customerID: custId,
         warehouseID: whId,
+        branchID: globalWarehouses.find(warehouse => Number(warehouse.warehouseID) === whId)?.branchID || currentBranchId || null,
         costCenterID: ccVal ? parseInt(ccVal, 10) : null,
+        salesmanId: parseInt(document.getElementById('cinvSalesmanId').value, 10) || null,
+        currencyCode: document.getElementById('cinvCurrencyCode').value,
+        exchangeRate,
+        taxRate: parseFloat(document.getElementById('cinvVatRate').value),
         issueDate: document.getElementById('cinvIssueDate').value,
         dueDate: document.getElementById('cinvDueDate').value,
         paymentTerms: document.getElementById('cinvPaymentTerms').value,
@@ -1699,11 +2516,14 @@ async function handleCommercialInvoiceSubmit(e) {
             productID: parseInt(l.productId, 10),
             quantity: parseFloat(l.quantity) || 1,
             unitPrice: parseFloat(l.unitPrice) || 0,
+            priceTierUsed: l.priceTierUsed || 'Retail',
             discountRate: parseFloat(l.discountRate) || 0,
             taxRate: parseFloat(l.taxRate !== undefined ? l.taxRate : 14)
         }))
     };
 
+    const submitButton = e.submitter || e.currentTarget.querySelector('button[type="submit"]');
+    if (submitButton) submitButton.disabled = true;
     try {
         const res = await apiFetch(`${API_URL}/Invoices`, {
             method: 'POST',
@@ -1717,11 +2537,12 @@ async function handleCommercialInvoiceSubmit(e) {
             await loadInvoicesTable();
             await loadDashboardData();
         } else {
-            const err = await res.json().catch(() => ({}));
-            showToast(err.message || "فشل إصدار المستند التجاري", "error");
+            showToast(await getApiErrorMessage(res, 'فشل إصدار المستند التجاري.'), 'error');
         }
-    } catch (e) {
-        showToast("خطأ أثناء إصدار المستند", "error");
+    } catch (error) {
+        showToast(error.message || 'خطأ أثناء إصدار المستند.', 'error');
+    } finally {
+        if (submitButton) submitButton.disabled = false;
     }
 }
 
@@ -1734,11 +2555,10 @@ async function convertDocument(id, targetType) {
             await loadInvoicesTable();
             await loadDashboardData();
         } else {
-            const err = await res.json().catch(() => ({}));
-            showToast(err.message || "تعذر تحويل المستند", "error");
+            showToast(await getApiErrorMessage(res, 'تعذر تحويل المستند.'), 'error');
         }
-    } catch (e) {
-        showToast("خطأ أثناء التحويل", "error");
+    } catch (error) {
+        showToast(error.message || 'خطأ أثناء تحويل المستند.', 'error');
     }
 }
 
@@ -1756,8 +2576,14 @@ function openPaymentModal(invoiceId, invoiceNumber, remainingBalance) {
 async function handlePaymentSubmit(e) {
     e.preventDefault();
     const id = document.getElementById('payInvoiceId').value;
+    const amount = Number(document.getElementById('payAmount').value);
+    const maxAmount = Number(document.getElementById('payAmount').max);
+    if (!Number.isFinite(amount) || amount <= 0 || (Number.isFinite(maxAmount) && maxAmount > 0 && amount > maxAmount)) {
+        showToast('أدخل مبلغ سداد أكبر من صفر ولا يتجاوز الرصيد المستحق.', 'error');
+        return;
+    }
     const payload = {
-        amount: parseFloat(document.getElementById('payAmount').value) || 0,
+        amount,
         paymentMethod: document.getElementById('payMethod').value,
         receivedBy: currentUserRole,
         notes: document.getElementById('payNotes').value.trim() || null
@@ -1776,11 +2602,10 @@ async function handlePaymentSubmit(e) {
             await loadInvoicesTable();
             await loadFinanceData();
         } else {
-            const err = await res.json().catch(() => ({}));
-            showToast(err.message || "تعذر تسجيل السداد", "error");
+            showToast(await getApiErrorMessage(res, 'تعذر تسجيل السداد.'), 'error');
         }
-    } catch (e) {
-        showToast("خطأ أثناء تسجيل السداد", "error");
+    } catch (error) {
+        showToast(error.message || 'خطأ أثناء تسجيل السداد.', 'error');
     }
 }
 
@@ -1837,7 +2662,7 @@ function renderPrintPreview() {
                 <p class="text-[10px] text-slate-600">هاتف: ${globalSettings.phone}</p>
                 <div class="mt-2 py-1 px-2 border border-black font-bold uppercase">${docLabels[inv.documentType] || inv.documentType}</div>
                 <p class="text-xs font-black mt-1">${inv.invoiceNumber}</p>
-                <p class="text-[10px]">${inv.issueDate ? new Date(inv.issueDate).toLocaleString('ar-EG') : '-'}</p>
+                <p class="text-[10px]">${inv.issueDate ? new Date(inv.issueDate).toLocaleString('en-US') : '-'}</p>
             </div>
             <div class="py-2 text-[10px] border-b border-dashed border-slate-400">
                 <p>العميل: <span class="font-bold">${inv.customer?.customerName || 'عميل نقدي'}</span></p>
@@ -2367,7 +3192,7 @@ function renderWarehousesTable() {
             <td class="p-4 font-mono text-slate-500">#${w.warehouseID}</td>
             <td class="p-4 font-bold text-slate-900">${escapeHtml(w.warehouseName)}</td>
             <td class="p-4 text-slate-600">${escapeHtml(w.location || '-')}</td>
-            <td class="p-4 text-slate-600">${escapeHtml(w.branch?.nameAr || globalBranches.find(branch => Number(branch.branchID) === Number(w.branchID))?.nameAr || (w.branchID ? `#${w.branchID}` : 'غير معيّن'))}</td>
+            <td class="p-4 text-slate-600">${escapeHtml(w.branch?.nameEn || globalBranches.find(branch => Number(branch.branchID) === Number(w.branchID))?.nameEn || w.branch?.code || (w.branchID ? `#${w.branchID}` : 'Unassigned'))}</td>
             <td class="p-4 text-center">
                 ${canManage ? `<button type="button" onclick="openWarehouseModal(${w.warehouseID})" class="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-lg text-xs font-bold">تعديل</button>` : '<span class="text-slate-400">قراءة فقط</span>'}
             </td>
@@ -2382,7 +3207,7 @@ function openWarehouseModal(id = null) {
         ? '<option value="" disabled>غير مرتبط بفرع (للإنشاء فقط)</option>'
         : '<option value="">غير مرتبط بفرع (اختياري للمدير)</option>';
     branchSelect.innerHTML = unassignedOption + branches
-        .map(branch => `<option value="${branch.branchID}">${escapeHtml(branch.code)} - ${escapeHtml(branch.nameAr)}</option>`)
+        .map(branch => `<option value="${branch.branchID}">${escapeHtml(branch.code)} - ${escapeHtml(branch.nameEn || branch.nameAr)}</option>`)
         .join('');
     branchSelect.required = currentUserRole !== 'Admin';
     document.getElementById('warehouseModalTitle').textContent = warehouse ? 'تعديل مستودع' : 'إضافة مستودع جديد';
@@ -2464,9 +3289,9 @@ function populateStockMovementSelects() {
     }
     const warehouseOptions = '<option value="">اختر المستودع</option>' + stockWarehouses
         .map(warehouse => {
-            const branchName = warehouse.branch?.nameAr ||
-                globalBranches.find(branch => Number(branch.branchID) === Number(warehouse.branchID))?.nameAr ||
-                (warehouse.branchID ? `#${warehouse.branchID}` : 'بدون فرع');
+            const branchName = warehouse.branch?.nameEn ||
+                globalBranches.find(branch => Number(branch.branchID) === Number(warehouse.branchID))?.nameEn ||
+                warehouse.branch?.code || (warehouse.branchID ? `#${warehouse.branchID}` : 'No Branch');
             return `<option value="${warehouse.warehouseID}">${escapeHtml(warehouse.warehouseName)} — ${escapeHtml(branchName)}</option>`;
         })
         .join('');
@@ -2476,26 +3301,26 @@ function populateStockMovementSelects() {
 }
 
 async function loadStockModule() {
-    setStatusMessage('stockStatus', 'جارٍ تحميل الأصناف والمستودعات وحركات المخزون...');
+    setStatusMessage('stockStatus', 'Loading products, warehouses, and stock movements...');
     try {
         const [productsResponse, warehousesResponse, movementsResponse] = await Promise.all([
             apiFetch(`${API_URL}/Products`),
             apiFetch(`${API_URL}/Warehouses`, { includeBranchContext: false }),
             apiFetch(`${API_URL}/StockMovements?limit=100`)
         ]);
-        if (!productsResponse.ok) throw new Error(await getApiErrorMessage(productsResponse, 'تعذر تحميل الأصناف.'));
-        if (!warehousesResponse.ok) throw new Error(await getApiErrorMessage(warehousesResponse, 'تعذر تحميل المستودعات المصرح بها.'));
-        if (!movementsResponse.ok) throw new Error(await getApiErrorMessage(movementsResponse, 'تعذر تحميل حركات المخزون.'));
+        if (!productsResponse.ok) throw new Error(await getApiErrorMessage(productsResponse, 'Could not load products.'));
+        if (!warehousesResponse.ok) throw new Error(await getApiErrorMessage(warehousesResponse, 'Could not load authorized warehouses.'));
+        if (!movementsResponse.ok) throw new Error(await getApiErrorMessage(movementsResponse, 'Could not load stock movements.'));
 
         globalProducts = await productsResponse.json();
         stockWarehouses = await warehousesResponse.json();
         globalStockMovements = await movementsResponse.json();
         populateStockMovementSelects();
         renderStockMovements();
-        setStatusMessage('stockStatus', `تم تحميل ${globalStockMovements.length} حركة حديثة. الفرع المحدد يطبّق على سجل الحركات.`);
+        setStatusMessage('stockStatus', `Loaded ${globalStockMovements.length} recent movements. The selected branch filters the movement history.`);
     } catch (error) {
         console.error(error);
-        setStatusMessage('stockStatus', error.message || 'تعذر تحميل بيانات المخزون.', true);
+        setStatusMessage('stockStatus', error.message || 'Could not load inventory data.', true);
     }
 }
 
@@ -2503,10 +3328,10 @@ function renderStockMovements() {
     const tbody = document.getElementById('stockMovementsTableBody');
     if (!tbody) return;
     if (!globalStockMovements.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-slate-500">لا توجد حركات مخزون للفلاتر المحددة.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-slate-500">No stock movements match the selected filters.</td></tr>';
         return;
     }
-    const movementLabels = { StockIn: 'إدخال', StockOut: 'صرف', Transfer: 'تحويل' };
+    const movementLabels = { StockIn: 'Stock In', StockOut: 'Stock Out', Transfer: 'Transfer' };
     const warehouseName = id => id
         ? stockWarehouses.find(warehouse => Number(warehouse.warehouseID) === Number(id))?.warehouseName || `#${id}`
         : '—';
@@ -2520,7 +3345,7 @@ function renderStockMovements() {
             <td class="p-3">${escapeHtml(warehouseName(movement.destinationWarehouseID))}</td>
             <td class="p-3 font-mono" dir="ltr">${Number(movement.quantity).toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
             <td class="p-3 font-mono">${escapeHtml(movement.reference || '—')}</td>
-            <td class="p-3 text-xs">${movement.createdAt ? new Date(movement.createdAt).toLocaleString('ar-KW') : '—'}</td>
+            <td class="p-3 text-xs">${movement.createdAt ? new Date(movement.createdAt).toLocaleString('en-US') : '—'}</td>
         </tr>`;
     }).join('');
 }
@@ -2543,11 +3368,11 @@ async function handleStockMovementSubmit(event) {
         reason: document.getElementById('stockMovementReason').value.trim() || null
     };
     if (!Number.isInteger(payload.quantity) || payload.quantity <= 0) {
-        showToast('يجب أن تكون الكمية عدداً صحيحاً أكبر من صفر.', 'error');
+        showToast('Quantity must be a positive whole number.', 'error');
         return;
     }
     if (movementType === 'Transfer' && payload.sourceWarehouseID === payload.destinationWarehouseID) {
-        showToast('يجب أن يكون مستودع المصدر مختلفاً عن مستودع الوجهة.', 'error');
+        showToast('Source and destination warehouses must be different.', 'error');
         return;
     }
 
@@ -2555,17 +3380,17 @@ async function handleStockMovementSubmit(event) {
     const originalButtonText = submitButton?.textContent;
     if (submitButton) {
         submitButton.disabled = true;
-        submitButton.textContent = 'جارٍ تسجيل الحركة...';
+        submitButton.textContent = 'Recording movement...';
     }
-    setStatusMessage('stockStatus', 'جارٍ التحقق من الرصيد وتسجيل الحركة...');
+    setStatusMessage('stockStatus', 'Validating stock and recording the movement...');
     try {
         const response = await apiFetch(`${API_URL}/StockMovements`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
-        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'تعذر تسجيل حركة المخزون.'));
-        showToast('تم تسجيل حركة المخزون بنجاح.', 'success');
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Could not record the stock movement.'));
+        showToast('Stock movement recorded.', 'success');
         document.getElementById('stockMovementQuantity').value = '';
         document.getElementById('stockMovementReference').value = '';
         document.getElementById('stockMovementReason').value = '';
@@ -2582,25 +3407,25 @@ async function handleStockMovementSubmit(event) {
 }
 
 async function loadPricingMatrix() {
-    setStatusMessage('pricingStatus', 'جارٍ تحميل مصفوفة الأسعار...');
+    setStatusMessage('pricingStatus', 'Loading the pricing matrix...');
     try {
         const [pricesResponse, productsResponse, customersResponse] = await Promise.all([
             apiFetch(`${API_URL}/ProductPrices`),
             apiFetch(`${API_URL}/Products`),
             apiFetch(`${API_URL}/Customers`)
         ]);
-        if (!pricesResponse.ok) throw new Error(await getApiErrorMessage(pricesResponse, 'تعذر تحميل مصفوفة الأسعار.'));
-        if (!productsResponse.ok) throw new Error(await getApiErrorMessage(productsResponse, 'تعذر تحميل الأصناف.'));
-        if (!customersResponse.ok) throw new Error(await getApiErrorMessage(customersResponse, 'تعذر تحميل العملاء.'));
+        if (!pricesResponse.ok) throw new Error(await getApiErrorMessage(pricesResponse, 'Could not load the pricing matrix.'));
+        if (!productsResponse.ok) throw new Error(await getApiErrorMessage(productsResponse, 'Could not load products.'));
+        if (!customersResponse.ok) throw new Error(await getApiErrorMessage(customersResponse, 'Could not load customers.'));
         globalProductPrices = await pricesResponse.json();
         globalProducts = await productsResponse.json();
         globalCustomers = await customersResponse.json();
         populatePricingSelects();
         renderPricingMatrix();
-        setStatusMessage('pricingStatus', `تم تحميل ${globalProductPrices.length} سعراً ضمن الفروع المصرح بها.`);
+        setStatusMessage('pricingStatus', `Loaded ${globalProductPrices.length} prices across your authorized branches.`);
     } catch (error) {
         console.error(error);
-        setStatusMessage('pricingStatus', error.message || 'تعذر تحميل مصفوفة الأسعار.', true);
+        setStatusMessage('pricingStatus', error.message || 'Could not load the pricing matrix.', true);
     }
 }
 
@@ -2623,7 +3448,7 @@ function populatePricingSelects() {
     if (branchSelect) {
         branchSelect.innerHTML = '<option value="">عام — جميع الفروع المصرح بها</option>' + globalBranches
             .filter(branch => branch.isActive !== false)
-            .map(branch => `<option value="${branch.branchID}">${escapeHtml(branch.code)} - ${escapeHtml(branch.nameAr)}</option>`)
+            .map(branch => `<option value="${branch.branchID}">${escapeHtml(branch.code)} - ${escapeHtml(branch.nameEn || branch.nameAr)}</option>`)
             .join('');
         branchSelect.value = currentBranchId ? String(currentBranchId) : '';
     }
@@ -2631,7 +3456,7 @@ function populatePricingSelects() {
         const previousValue = filterSelect.value;
         const activeBranches = globalBranches.filter(branch => branch.isActive !== false);
         filterSelect.innerHTML = '<option value="">كل النطاقات المصرح بها</option>' + activeBranches
-            .map(branch => `<option value="${branch.branchID}">${escapeHtml(branch.code)} - ${escapeHtml(branch.nameAr)}</option>`)
+            .map(branch => `<option value="${branch.branchID}">${escapeHtml(branch.code)} - ${escapeHtml(branch.nameEn || branch.nameAr)}</option>`)
             .join('');
         const canPreservePrevious = pricingFilterInitialized && Array.from(filterSelect.options).some(option => option.value === previousValue);
         filterSelect.value = canPreservePrevious
@@ -2661,7 +3486,7 @@ function renderPricingMatrix() {
             <td class="p-3 font-bold">${escapeHtml(product?.productName || `الصنف #${price.productID}`)}</td>
             <td class="p-3">${escapeHtml(tierNames[price.priceTier] || price.priceTier)}</td>
             <td class="p-3">${escapeHtml(customer?.customerName || (price.customerID ? `العميل #${price.customerID}` : 'سعر عام'))}</td>
-            <td class="p-3">${escapeHtml(branch?.nameAr || (price.branchID ? `الفرع #${price.branchID}` : 'كل الفروع'))}</td>
+            <td class="p-3">${escapeHtml(branch?.nameEn || (price.branchID ? `Branch #${price.branchID}` : 'All Branches'))}</td>
             <td class="p-3 font-mono font-bold" dir="ltr">${formatCurrency(price.unitPrice, price.currencyCode)}</td>
             <td class="p-3 font-mono">${escapeHtml(price.currencyCode)}</td>
             <td class="p-3">${price.isActive ? 'نشط' : 'غير نشط'}</td>
@@ -2762,24 +3587,24 @@ async function loadFinanceForecast() {
     const forecastMonths = Number(document.getElementById('forecastMonths')?.value || 3);
     if (!Number.isInteger(historyMonths) || historyMonths < 1 || historyMonths > 36 ||
         !Number.isInteger(forecastMonths) || forecastMonths < 1 || forecastMonths > 12) {
-        setStatusMessage('forecastStatus', 'الفترة التاريخية من 1 إلى 36 شهراً والتوقع من 1 إلى 12 شهراً.', true);
+        setStatusMessage('forecastStatus', 'History must be 1–36 months and forecast must be 1–12 months.', true);
         return;
     }
     const button = document.getElementById('btnLoadForecast');
     if (button) button.disabled = true;
-    setStatusMessage('forecastStatus', 'جارٍ تحميل البيانات التاريخية وحساب التوقعات...');
+    setStatusMessage('forecastStatus', 'Loading historical data and calculating the forecast…');
     try {
         const params = new URLSearchParams({ historyMonths: String(historyMonths), forecastMonths: String(forecastMonths) });
         const response = await apiFetch(`${API_URL}/Finance/Forecast?${params}`);
-        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'تعذر تحميل التوقعات المالية.'));
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Could not load the financial forecast.'));
         const forecast = await response.json();
         renderFinanceForecast(forecast);
-        const methodNames = { LinearTrend: 'اتجاه خطي تاريخي', HistoricalAverage: 'متوسط تاريخي', NoHistory: 'لا توجد بيانات تاريخية كافية' };
-        const branch = currentBranchId ? globalBranches.find(item => Number(item.branchID) === Number(currentBranchId))?.nameAr : 'كل الفروع المصرح بها';
-        setStatusMessage('forecastStatus', `${methodNames[forecast.method] || forecast.method} — أشهر مرصودة: ${forecast.observedMonths} — الفرع: ${branch || `#${currentBranchId}`}`);
+        const methodNames = { LinearTrend: 'Linear trend', HistoricalAverage: 'Historical average', NoHistory: 'Insufficient historical data' };
+        const branch = currentBranchId ? globalBranches.find(item => Number(item.branchID) === Number(currentBranchId))?.nameEn : 'All Authorized Branches';
+        setStatusMessage('forecastStatus', `${methodNames[forecast.method] || forecast.method} — ${forecast.observedMonths} observed months — branch: ${branch || `#${currentBranchId}`}`);
     } catch (error) {
         console.error(error);
-        setStatusMessage('forecastStatus', error.message || 'تعذر تحميل التوقعات المالية.', true);
+        setStatusMessage('forecastStatus', error.message || 'Could not load the financial forecast.', true);
     } finally {
         if (button) button.disabled = false;
     }
@@ -2789,19 +3614,19 @@ function renderFinanceForecast(data) {
     const tbody = document.getElementById('forecastTableBody');
     if (tbody) {
         const rows = [
-            ...(data.historical || []).map(item => ({ ...item, category: 'فعلي' })),
-            ...(data.forecast || []).map(item => ({ ...item, category: 'متوقع' }))
+            ...(data.historical || []).map(item => ({ ...item, category: 'Actual' })),
+            ...(data.forecast || []).map(item => ({ ...item, category: 'Forecast' }))
         ];
         tbody.innerHTML = rows.length ? rows.map(item => `
-            <tr class="border-b border-slate-200 ${item.category === 'متوقع' ? 'bg-indigo-50/60' : ''}">
+            <tr class="border-b border-slate-200 ${item.category === 'Forecast' ? 'bg-indigo-950/30' : ''}">
                 <td class="p-3 font-mono">${escapeHtml(item.month)}</td>
                 <td class="p-3">${item.category}</td>
                 <td class="p-3 font-mono text-emerald-700" dir="ltr">${formatCurrency(item.revenue)}</td>
                 <td class="p-3 font-mono text-rose-700" dir="ltr">${formatCurrency(item.expenses)}</td>
                 <td class="p-3 font-mono font-bold ${item.netProfit >= 0 ? 'text-blue-700' : 'text-rose-700'}" dir="ltr">${formatCurrency(item.netProfit)}</td>
-            </tr>`).join('') : '<tr><td colspan="5" class="p-6 text-center text-slate-500">لا توجد بيانات للفترة المحددة.</td></tr>';
+            </tr>`).join('') : '<tr><td colspan="5" class="p-6 text-center text-slate-500">No data for the selected period.</td></tr>';
     }
-    const methodNames = { LinearTrend: 'اتجاه خطي تاريخي', HistoricalAverage: 'متوسط تاريخي', NoHistory: 'لا توجد بيانات تاريخية كافية' };
+    const methodNames = { LinearTrend: 'Linear trend', HistoricalAverage: 'Historical average', NoHistory: 'Insufficient historical data' };
     const method = document.getElementById('forecastMethod');
     if (method) method.textContent = methodNames[data.method] || data.method || '—';
     const chart = document.getElementById('financeForecastChart');
@@ -2814,11 +3639,11 @@ function renderFinanceForecast(data) {
     const values = (field, list) => list.map(item => Number(item[field]) || 0);
     const emptyValues = count => Array(count).fill(null);
     const datasets = [
-        { label: 'الإيرادات الفعلية', data: [...values('revenue', historical), ...emptyValues(projection.length)], borderColor: '#059669', backgroundColor: '#059669', tension: 0.25 },
-        { label: 'الإيرادات المتوقعة', data: [...emptyValues(historical.length), ...values('revenue', projection)], borderColor: '#059669', backgroundColor: '#059669', borderDash: [6, 4], tension: 0.25 },
-        { label: 'المصروفات الفعلية', data: [...values('expenses', historical), ...emptyValues(projection.length)], borderColor: '#e11d48', backgroundColor: '#e11d48', tension: 0.25 },
-        { label: 'المصروفات المتوقعة', data: [...emptyValues(historical.length), ...values('expenses', projection)], borderColor: '#e11d48', backgroundColor: '#e11d48', borderDash: [6, 4], tension: 0.25 },
-        { label: 'صافي الربح المتوقع', data: [...emptyValues(historical.length), ...values('netProfit', projection)], borderColor: '#4f46e5', backgroundColor: '#4f46e5', borderDash: [6, 4], tension: 0.25 }
+        { label: 'Actual Revenue', data: [...values('revenue', historical), ...emptyValues(projection.length)], borderColor: '#2dd4bf', backgroundColor: '#2dd4bf', tension: 0.25 },
+        { label: 'Forecast Revenue', data: [...emptyValues(historical.length), ...values('revenue', projection)], borderColor: '#2dd4bf', backgroundColor: '#2dd4bf', borderDash: [6, 4], tension: 0.25 },
+        { label: 'Actual Expenses', data: [...values('expenses', historical), ...emptyValues(projection.length)], borderColor: '#fb7185', backgroundColor: '#fb7185', tension: 0.25 },
+        { label: 'Forecast Expenses', data: [...emptyValues(historical.length), ...values('expenses', projection)], borderColor: '#fb7185', backgroundColor: '#fb7185', borderDash: [6, 4], tension: 0.25 },
+        { label: 'Forecast Net Profit', data: [...emptyValues(historical.length), ...values('netProfit', projection)], borderColor: '#a78bfa', backgroundColor: '#a78bfa', borderDash: [6, 4], tension: 0.25 }
     ];
     forecastChartInst = new Chart(chart.getContext('2d'), {
         type: 'line',
@@ -2827,7 +3652,7 @@ function renderFinanceForecast(data) {
             responsive: true,
             maintainAspectRatio: false,
             interaction: { intersect: false, mode: 'index' },
-            plugins: { legend: { position: 'bottom', labels: { font: { family: 'Cairo' } } } },
+            plugins: { legend: { position: 'bottom', labels: { color: '#cbd5e1', font: { family: 'Inter' } } } },
             scales: { y: { ticks: { callback: value => Number(value).toLocaleString('en-US') } } }
         }
     });
@@ -2909,6 +3734,7 @@ async function handleCostCenterSubmit(event) {
 
 async function loadUsersTable() {
     try {
+        if (!globalBranches.length) await loadBranches();
         const res = await apiFetch(`${API_URL}/Users`);
         if (!res.ok) throw new Error();
         globalUsers = await res.json();
@@ -2919,22 +3745,120 @@ async function loadUsersTable() {
     }
 }
 
+async function showSecurityTab(tab) {
+    const usersPanel = document.getElementById('securityUsersPanel');
+    const permissionsPanel = document.getElementById('securityPermissionsPanel');
+    const usersButton = document.getElementById('securityTabUsers');
+    const permissionsButton = document.getElementById('securityTabPermissions');
+    const showPermissions = tab === 'permissions';
+    usersPanel?.classList.toggle('hidden', showPermissions);
+    permissionsPanel?.classList.toggle('hidden', !showPermissions);
+    usersButton?.classList.toggle('bg-sky-700', !showPermissions);
+    usersButton?.classList.toggle('text-white', !showPermissions);
+    usersButton?.classList.toggle('bg-slate-100', showPermissions);
+    usersButton?.classList.toggle('text-slate-700', showPermissions);
+    permissionsButton?.classList.toggle('bg-teal-700', showPermissions);
+    permissionsButton?.classList.toggle('text-white', showPermissions);
+    permissionsButton?.classList.toggle('bg-slate-100', !showPermissions);
+    permissionsButton?.classList.toggle('text-slate-700', !showPermissions);
+    if (showPermissions) {
+        if (!globalRolePermissionMatrix.length) await loadRolePermissionMatrix();
+        else renderRolePermissionMatrix();
+    }
+}
+
+const permissionRoleOrder = ['Admin', 'Accountant', 'Sales', 'Warehouse', 'User'];
+const permissionModuleLabels = {
+    Dashboard: 'لوحة الأداء', Finance: 'المالية', Accounting: 'المحاسبة وشجرة الحسابات',
+    Sales: 'المبيعات والفواتير', Inventory: 'المنتجات والمخزون والتسعير',
+    Warehouses: 'المخازن والفروع', Purchases: 'المشتريات والموردون', HR: 'الموارد البشرية والرواتب',
+    Security: 'الأمان وسجل التدقيق', Branches: 'الفروع', Customers: 'العملاء', Settings: 'الإعدادات'
+};
+const permissionActionLabels = { View: 'View', Create: 'Create', Edit: 'Edit', Approve: 'Approve / Post', Delete: 'Delete' };
+
+async function loadRolePermissionMatrix() {
+    const tbody = document.getElementById('rolePermissionMatrixBody');
+    if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="p-6 text-center text-slate-500">جارٍ تحميل الصلاحيات...</td></tr>';
+    try {
+        const response = await apiFetch(`${API_URL}/RolePermissions`);
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'تعذر تحميل مصفوفة الصلاحيات.'));
+        globalRolePermissionMatrix = await response.json();
+        renderRolePermissionMatrix();
+    } catch (error) {
+        if (tbody) tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-rose-700">${escapeHtml(error.message)}</td></tr>`;
+        showToast(error.message || 'تعذر تحميل مصفوفة الصلاحيات.', 'error');
+    }
+}
+
+function renderRolePermissionMatrix() {
+    const tbody = document.getElementById('rolePermissionMatrixBody');
+    if (!tbody) return;
+    const groups = new Map();
+    globalRolePermissionMatrix.forEach(row => {
+        const key = `${row.module}|${row.action}`;
+        if (!groups.has(key)) groups.set(key, { module: row.module, action: row.action, permissions: new Map() });
+        groups.get(key).permissions.set(row.role, row);
+    });
+
+    tbody.innerHTML = Array.from(groups.values()).map(group => `
+        <tr class="border-b border-slate-100 hover:bg-sky-50/60">
+            <td class="p-3 font-bold text-slate-800">${escapeHtml(permissionModuleLabels[group.module] || group.module)}</td>
+            <td class="p-3 text-slate-600">${escapeHtml(permissionActionLabels[group.action] || group.action)}</td>
+            ${permissionRoleOrder.map(role => {
+                const item = group.permissions.get(role);
+                const checked = role === 'Admin' || !!item?.isAllowed;
+                return `<td class="p-3 text-center"><input type="checkbox" aria-label="${escapeHtml(role)}: ${escapeHtml(group.module)} ${escapeHtml(group.action)}" ${checked ? 'checked' : ''} ${role === 'Admin' || !item ? 'disabled' : ''} onchange="updateRolePermission('${escapeHtml(role)}','${escapeHtml(group.module)}','${escapeHtml(group.action)}',this.checked)" class="h-4 w-4 accent-teal-700"></td>`;
+            }).join('')}
+        </tr>`).join('');
+}
+
+function updateRolePermission(role, module, action, isAllowed) {
+    const permission = globalRolePermissionMatrix.find(row => row.role === role && row.module === module && row.action === action);
+    if (permission) permission.isAllowed = isAllowed;
+}
+
+async function saveRolePermissionMatrix() {
+    const button = document.getElementById('btnSaveRolePermissions');
+    if (button) button.disabled = true;
+    try {
+        const permissions = globalRolePermissionMatrix
+            .filter(row => row.role !== 'Admin')
+            .map(({ role, module, action, isAllowed }) => ({ role, module, action, isAllowed }));
+        const response = await apiFetch(`${API_URL}/RolePermissions`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ permissions })
+        });
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'تعذر حفظ مصفوفة الصلاحيات.'));
+        globalRolePermissionMatrix = await response.json();
+        renderRolePermissionMatrix();
+        showToast('تم حفظ الصلاحيات وتطبيقها من الخادم.', 'success');
+    } catch (error) {
+        showToast(error.message || 'تعذر حفظ مصفوفة الصلاحيات.', 'error');
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
 function renderUsersTable() {
     const tbody = document.getElementById('usersTableBody');
     if (!tbody) return;
     if (!globalUsers.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-slate-500 font-semibold">لا يوجد مستخدمون</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="p-6 text-center text-slate-500 font-semibold">لا يوجد مستخدمون</td></tr>';
         return;
     }
     tbody.innerHTML = globalUsers.map(user => `
         <tr class="hover:bg-slate-50 border-b border-slate-100">
-            <td class="p-4 font-mono text-slate-500">#${user.id}</td>
-            <td class="p-4 font-mono font-bold text-blue-700">${user.username}</td>
-            <td class="p-4 text-slate-600 font-mono text-xs">${user.email || '-'}</td>
-            <td class="p-4 font-bold text-slate-900">${user.fullName}</td>
-            <td class="p-4"><span class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">${user.role}</span></td>
+            <td class="p-4 font-mono text-slate-500">#${escapeHtml(user.id)}</td>
+            <td class="p-4 font-mono font-bold text-blue-700">${escapeHtml(user.username)}</td>
+            <td class="p-4 text-slate-600 font-mono text-xs">${escapeHtml(user.email || '-')}</td>
+            <td class="p-4 font-bold text-slate-900">${escapeHtml(user.fullName)}</td>
+            <td class="p-4"><span class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">${escapeHtml(user.role)}</span></td>
+            <td class="p-4 text-slate-600">${(user.branchIds || []).length
+                ? (user.branchIds || []).map(id => globalBranches.find(branch => Number(branch.branchID) === Number(id))?.nameEn || `#${id}`).map(name => escapeHtml(name)).join(', ')
+                : 'No Branch Access'}</td>
             <td class="p-4"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${user.isActive ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">${user.isActive ? 'نشط' : 'معطل'}</span></td>
-            <td class="p-4 text-slate-500 text-xs">${user.createdAt ? String(user.createdAt).slice(0, 10) : '-'}</td>
+            <td class="p-4 text-slate-500 text-xs">${escapeHtml(user.createdAt ? String(user.createdAt).slice(0, 10) : '-')}</td>
             <td class="p-4 text-center">
                 <button type="button" onclick="openUserModal(${user.id})" class="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-lg text-xs font-bold">تعديل</button>
             </td>
@@ -2952,10 +3876,17 @@ function openUserModal(id = null) {
     document.getElementById('uFullName').value = user?.fullName || '';
     document.getElementById('uRole').value = user?.role || 'User';
     document.getElementById('uIsActive').checked = user ? !!user.isActive : true;
+    const branchSelect = document.getElementById('uBranchIds');
+    if (branchSelect) {
+        const selectedBranchIds = new Set((user?.branchIds || []).map(Number));
+        branchSelect.innerHTML = globalBranches.filter(branch => branch.isActive !== false).map(branch =>
+            `<option value="${Number(branch.branchID)}" ${selectedBranchIds.has(Number(branch.branchID)) ? 'selected' : ''}>${escapeHtml(branch.nameEn || branch.nameAr || branch.name || `#${branch.branchID}`)}${branch.code ? ` (${escapeHtml(branch.code)})` : ''}</option>`
+        ).join('');
+    }
     const passwordInput = document.getElementById('uPassword');
     passwordInput.value = '';
     passwordInput.required = !user;
-    document.getElementById('uPasswordHint').textContent = user ? '(اتركها فارغة للإبقاء على كلمة المرور الحالية)' : '(6 أحرف فأكثر)';
+    document.getElementById('uPasswordHint').textContent = user ? '(اتركها فارغة للإبقاء على كلمة المرور الحالية)' : '(8 أحرف فأكثر)';
     document.getElementById('userModal').classList.remove('hidden');
 }
 
@@ -2967,7 +3898,9 @@ async function handleUserSubmit(event) {
         fullName: document.getElementById('uFullName').value.trim(),
         email: document.getElementById('uEmail').value.trim() || null,
         role: document.getElementById('uRole').value,
-        isActive: document.getElementById('uIsActive').checked
+        isActive: document.getElementById('uIsActive').checked,
+        branchIds: Array.from(document.getElementById('uBranchIds')?.selectedOptions || [])
+            .map(option => Number(option.value))
     };
     const payload = id
         ? { ...basePayload, password: password || null }
@@ -3001,19 +3934,74 @@ async function handleUserSubmit(event) {
 }
 
 async function loadSuppliersTable() {
-    try {
-        const res = await apiFetch(`${API_URL}/Suppliers`);
-        if (!res.ok) throw new Error();
-        globalSuppliers = await res.json();
-    } catch (e) {}
+    const res = await apiFetch(`${API_URL}/Suppliers`);
+    if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر تحميل الموردين.'));
+    globalSuppliers = await res.json();
 }
 
 async function loadPurchasesTable() {
+    const res = await apiFetch(`${API_URL}/PurchaseOrders`);
+    if (!res.ok) throw new Error(await getApiErrorMessage(res, 'تعذر تحميل أوامر الشراء.'));
+    globalPurchaseOrders = await res.json();
+}
+
+async function loadPurchasesModule() {
+    const status = document.getElementById('purchasesStatus');
+    if (status) status.textContent = 'Loading suppliers and purchase orders...';
     try {
-        const res = await apiFetch(`${API_URL}/PurchaseOrders`);
-        if (!res.ok) throw new Error();
-        globalPurchaseOrders = await res.json();
-    } catch (e) {}
+        await Promise.all([loadSuppliersTable(), loadPurchasesTable()]);
+        const suppliersBody = document.getElementById('suppliersTableBody');
+        if (suppliersBody) suppliersBody.innerHTML = globalSuppliers.map(supplier => `
+            <tr class="border-b border-slate-100"><td class="p-3 font-bold">${escapeHtml(supplier.supplierName || '')}</td>
+            <td class="p-3">${escapeHtml(supplier.contactPerson || '—')}</td><td class="p-3 font-mono" dir="ltr">${escapeHtml(supplier.phone || '—')}</td>
+            <td class="p-3 font-mono">${escapeHtml(supplier.email || '—')}</td></tr>`).join('') ||
+            '<tr><td colspan="4" class="p-5 text-center text-slate-500">No suppliers found.</td></tr>';
+        const purchaseBody = document.getElementById('purchaseOrdersTableBody');
+        if (purchaseBody) purchaseBody.innerHTML = globalPurchaseOrders.map(order => `
+            <tr class="border-b border-slate-100"><td class="p-3 font-mono font-bold">${escapeHtml(order.orderNumber || `#${order.purchaseOrderID}`)}</td>
+            <td class="p-3">${order.orderDate ? new Date(order.orderDate).toLocaleDateString('en-US') : '—'}</td>
+            <td class="p-3">${escapeHtml(order.branch?.nameEn || globalBranches.find(branch => Number(branch.branchID) === Number(order.branchID))?.nameEn || order.branch?.code || (order.branchID ? `#${order.branchID}` : 'Unassigned'))}</td>
+            <td class="p-3 font-mono" dir="ltr">${formatCurrency(order.totalAmount)}</td>
+            <td class="p-3"><span class="status-badge rounded-full bg-sky-50 px-2 py-1 text-sky-800">${escapeHtml(order.status || '—')}</span></td></tr>`).join('') ||
+            '<tr><td colspan="5" class="p-5 text-center text-slate-500">No purchase orders found.</td></tr>';
+        if (status) status.textContent = `Loaded ${globalSuppliers.length} suppliers and ${globalPurchaseOrders.length} purchase orders.`;
+    } catch (error) {
+        if (status) status.textContent = error.message || 'Could not load purchasing data.';
+        showToast(error.message || 'Could not load purchasing data.', 'error');
+    }
+}
+
+async function loadHrModule() {
+    const status = document.getElementById('hrStatus');
+    if (status) status.textContent = 'Loading employees and payroll...';
+    try {
+        const [employeeResponse, payrollResponse] = await Promise.all([
+            apiFetch(`${API_URL}/Employees`),
+            apiFetch(`${API_URL}/Payroll`)
+        ]);
+        if (!employeeResponse.ok) throw new Error(await getApiErrorMessage(employeeResponse, 'Could not load employees.'));
+        if (!payrollResponse.ok) throw new Error(await getApiErrorMessage(payrollResponse, 'Could not load payroll.'));
+        globalEmployees = await employeeResponse.json();
+        globalPayroll = await payrollResponse.json();
+        const employeeNames = new Map(globalEmployees.map(employee => [Number(employee.employeeID), employee.fullName]));
+        const employeeBody = document.getElementById('employeesTableBody');
+        if (employeeBody) employeeBody.innerHTML = globalEmployees.map(employee => `
+            <tr class="border-b border-slate-100"><td class="p-3 font-bold">${escapeHtml(employee.fullName || '')}</td>
+            <td class="p-3">${escapeHtml(employee.jobTitle || '—')}</td><td class="p-3">${escapeHtml(employee.department || '—')}</td>
+            <td class="p-3"><span class="status-badge rounded-full ${employee.isActive ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-700'} px-2 py-1">${employee.isActive ? 'Active' : 'Inactive'}</span></td></tr>`).join('') ||
+            '<tr><td colspan="4" class="p-5 text-center text-slate-500">No employees found.</td></tr>';
+        const payrollBody = document.getElementById('payrollTableBody');
+        if (payrollBody) payrollBody.innerHTML = globalPayroll.map(payroll => `
+            <tr class="border-b border-slate-100"><td class="p-3 font-bold">${escapeHtml(employeeNames.get(Number(payroll.employeeID)) || `#${payroll.employeeID}`)}</td>
+            <td class="p-3">${payroll.paymentDate ? new Date(payroll.paymentDate).toLocaleDateString('en-US') : '—'}</td>
+            <td class="p-3 font-mono font-bold text-teal-800" dir="ltr">${formatCurrency(payroll.netSalary)}</td>
+            <td class="p-3"><span class="status-badge rounded-full ${payroll.status === 'Paid' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'} px-2 py-1">${escapeHtml(payroll.status || '—')}</span></td></tr>`).join('') ||
+            '<tr><td colspan="4" class="p-5 text-center text-slate-500">No payroll records found.</td></tr>';
+        if (status) status.textContent = `Loaded ${globalEmployees.length} employees and ${globalPayroll.length} payroll records.`;
+    } catch (error) {
+        if (status) status.textContent = error.message || 'Could not load HR data.';
+        showToast(error.message || 'Could not load HR data.', 'error');
+    }
 }
 
 async function loadFinanceData() {
@@ -3073,16 +4061,25 @@ function renderFinanceCharts(data) {
     if (canvas && data.monthlyTrends) {
         if (financeTrendChartInst) financeTrendChartInst.destroy();
         financeTrendChartInst = new Chart(canvas.getContext('2d'), {
-            type: 'bar',
+            type: 'line',
             data: {
                 labels: data.monthlyTrends.map(t => t.month),
                 datasets: [
-                    { label: 'الإيرادات', data: data.monthlyTrends.map(t => t.revenue), backgroundColor: '#10b981', borderRadius: 4 },
-                    { label: 'المشتريات والتكاليف', data: data.monthlyTrends.map(t => t.purchases), backgroundColor: '#f59e0b', borderRadius: 4 },
-                    { label: 'المصروفات', data: data.monthlyTrends.map(t => t.expenses), backgroundColor: '#ef4444', borderRadius: 4 }
+                    { label: 'Revenue', data: data.monthlyTrends.map(t => t.revenue), borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,.12)', fill: true, tension: .35 },
+                    { label: 'المشتريات والتكاليف', data: data.monthlyTrends.map(t => t.purchases), borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,.08)', fill: false, tension: .35 },
+                    { label: 'Expenses', data: data.monthlyTrends.map(t => t.expenses), borderColor: '#2dd4bf', backgroundColor: 'rgba(45,212,191,.08)', fill: false, tension: .35 }
                 ]
             },
-            options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: '#94a3b8', font: { family: 'Cairo' } } } } }
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { intersect: false, mode: 'index' },
+                plugins: { legend: { position: 'bottom', labels: { color: '#cbd5e1', font: { family: 'Inter' } } } },
+                scales: {
+                    x: { ticks: { color: '#94a3b8', font: { family: 'Inter' } }, grid: { display: false } },
+                    y: { ticks: { color: '#94a3b8', callback: value => Number(value).toLocaleString('en-US') }, grid: { color: '#263449' } }
+                }
+            }
         });
     }
 }
@@ -3090,7 +4087,7 @@ function renderFinanceCharts(data) {
 async function loadAuditLogsTable() {
     try {
         const res = await apiFetch(`${API_URL}/AuditLogs?limit=100`);
-        if (!res.ok) throw new Error();
+        if (!res.ok) throw new Error(await getApiErrorMessage(res, 'Could not load the audit trail.'));
         globalAuditLogs = await res.json();
         const tbody = document.getElementById('auditTableBody');
         if (!tbody) return;
@@ -3099,11 +4096,15 @@ async function loadAuditLogsTable() {
                 <td class="p-3 font-mono text-slate-500">#${l.logID}</td>
                 <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/20 text-indigo-300 font-mono">${l.action}</span></td>
                 <td class="p-3 font-bold text-white font-mono">${l.entityName} (#${l.entityID})</td>
-                <td class="p-3 text-slate-400 font-mono">${new Date(l.timestamp).toLocaleString('ar-EG')}</td>
+                <td class="p-3 text-slate-400 font-mono">${new Date(l.timestamp).toLocaleString('en-US')}</td>
                 <td class="p-3 text-purple-400 font-bold">${l.performedBy}</td>
                 <td class="p-3 text-slate-300">${l.details || '-'}</td>
             </tr>`).join('');
-    } catch (e) {}
+    } catch (error) {
+        const tbody = document.getElementById('auditTableBody');
+        if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="p-5 text-center text-rose-300">${escapeHtml(error.message || 'Could not load the audit trail.')}</td></tr>`;
+        showToast(error.message || 'Could not load the audit trail.', 'error');
+    }
 }
 
 async function loadSettings() {
@@ -3129,7 +4130,7 @@ async function loadSettings() {
             });
 
             const companyName = document.getElementById('topbarCompanyName');
-            if (companyName && globalSettings.companyName) companyName.textContent = globalSettings.companyName;
+            if (companyName) companyName.textContent = getCompanyDisplayName(globalSettings.companyName);
         }
     } catch (e) {
         console.error(e);
@@ -3170,12 +4171,806 @@ async function loadDashboardData() {
         loadSettings(),
         loadProductsTable(),
         loadCustomersTable(),
-        loadInvoicesTable()
+        loadInvoicesTable(),
+        loadDashboardKpis()
     ];
     if (['Admin', 'Accountant', 'Sales', 'Warehouse'].includes(currentUserRole)) requests.push(loadWarehousesTable());
     if (currentUserRole === 'Admin' || currentUserRole === 'Accountant') requests.push(loadCostCenters());
     if (currentUserRole === 'Admin' || currentUserRole === 'Accountant') requests.push(loadFinanceData());
+    if (currentUserRole === 'Admin' || currentUserRole === 'Accountant') requests.push(loadDashboardBranchPerformance());
     await Promise.all(requests);
+    if (currentUserRole === 'Admin' || currentUserRole === 'Accountant') await loadDashboardTrendForecast();
+    renderDashboardInvoiceHealth(globalInvoices);
+    renderDashboardRecentInvoices(globalInvoices);
+}
+
+async function loadDashboardTrendForecast() {
+    try {
+        const response = await apiFetch(`${API_URL}/Finance/Forecast?historyMonths=6&forecastMonths=1`);
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Could not load performance trends.'));
+        const data = await response.json();
+        const historical = data.historical || [];
+        const forecast = data.forecast || [];
+        const status = document.getElementById('dashboardForecastStatus');
+        if (status) {
+            status.textContent = data.method === 'NoHistory' || data.observedMonths < 3
+                ? `Limited historical data (${data.observedMonths || 0} month${data.observedMonths === 1 ? '' : 's'} observed) — forecast is indicative only.`
+                : `${data.method === 'LinearTrend' ? 'Linear trend' : 'Historical average'} based on ${data.observedMonths} observed months.`;
+        }
+        const values = field => historical.map(item => Number(item[field]) || 0);
+        const labels = [...historical, ...forecast].map(item => item.month);
+        const gap = Array(forecast.length).fill(null);
+        const future = field => [...Array(Math.max(0, historical.length - 1)).fill(null), historical.length ? values(field)[historical.length - 1] : null, ...forecast.map(item => Number(item[field]) || 0)];
+        const ctx = document.getElementById('financeTrendChart')?.getContext('2d');
+        if (ctx && typeof Chart !== 'undefined') {
+            if (financeTrendChartInst) financeTrendChartInst.destroy();
+            financeTrendChartInst = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels,
+                    datasets: [
+                        { label: 'Actual Revenue', data: [...values('revenue'), ...gap], borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,.1)', fill: true, tension: .35 },
+                        { label: 'Actual Expenses', data: [...values('expenses'), ...gap], borderColor: '#2dd4bf', backgroundColor: 'rgba(45,212,191,.08)', fill: false, tension: .35 },
+                        { label: 'Actual Net Profit', data: [...values('netProfit'), ...gap], borderColor: '#a78bfa', backgroundColor: 'transparent', fill: false, tension: .35 },
+                        { label: 'Forecast Revenue', data: future('revenue'), borderColor: '#38bdf8', borderDash: [5, 5], pointRadius: 2, tension: .35 },
+                        { label: 'Forecast Expenses', data: future('expenses'), borderColor: '#2dd4bf', borderDash: [5, 5], pointRadius: 2, tension: .35 },
+                        { label: 'Forecast Net Profit', data: future('netProfit'), borderColor: '#a78bfa', borderDash: [5, 5], pointRadius: 2, tension: .35 }
+                    ]
+                },
+                options: {
+                    responsive: true, maintainAspectRatio: false, interaction: { intersect: false, mode: 'index' },
+                    plugins: { legend: { position: 'bottom', labels: { color: '#cbd5e1', font: { family: 'Inter', size: 10 } } } },
+                    scales: {
+                        x: { ticks: { color: '#94a3b8', font: { family: 'Inter' } }, grid: { display: false } },
+                        y: { ticks: { color: '#94a3b8', callback: value => Number(value).toLocaleString('en-US') }, grid: { color: '#263449' } }
+                    }
+                }
+            });
+        }
+
+        const sparkMetrics = [
+            ['Revenue', historical.map(item => Number(item.revenue) || 0), '#0284c7'],
+            ['Profit', historical.map(item => Number(item.netProfit) || 0), '#4f46e5'],
+            ['Margin', historical.map(item => Number(item.revenue) > 0 ? (Number(item.netProfit) / Number(item.revenue)) * 100 : 0), '#0d9488']
+        ];
+        sparkMetrics.forEach(([key, series, color]) => {
+            renderDashboardSparkline(`spark${key}`, series, color);
+            const delta = document.getElementById(`delta${key}`);
+            if (delta && series.length >= 2 && series[series.length - 2] !== 0) {
+                const change = ((series[series.length - 1] - series[series.length - 2]) / Math.abs(series[series.length - 2])) * 100;
+                delta.textContent = `${change >= 0 ? '+' : ''}${change.toFixed(1)}%`;
+            } else if (delta) {
+                delta.textContent = data.observedMonths < 2 ? 'Limited data' : '—';
+            }
+        });
+        const vatDelta = document.getElementById('deltaVat');
+        if (vatDelta) vatDelta.textContent = 'Insufficient history';
+        if (data.method === 'NoHistory' || data.observedMonths < 3) {
+            const mixStatus = document.getElementById('dashboardMixStatus');
+            if (mixStatus) mixStatus.textContent = 'Not enough historical data for a reliable financial breakdown.';
+        } else {
+            renderDashboardFinancialMix(historical);
+        }
+    } catch (error) {
+        console.error(error);
+        showToast(error.message || 'Could not load performance trends.', 'error');
+    }
+}
+
+function renderDashboardFinancialMix(historical) {
+    const canvas = document.getElementById('financeBreakdownChart');
+    const observed = historical.filter(item => Number(item.revenue) !== 0 || Number(item.expenses) !== 0);
+    const latest = observed[observed.length - 1];
+    const status = document.getElementById('dashboardMixStatus');
+    if (!canvas || typeof Chart === 'undefined') return;
+    if (!latest) {
+        if (status) status.textContent = 'No historical data is available for revenue and expense breakdown.';
+        if (financeBreakdownChartInst) financeBreakdownChartInst.destroy();
+        return;
+    }
+    if (status) status.textContent = `Period: ${latest.month} — actuals, not a budget or health score.`;
+    if (financeBreakdownChartInst) financeBreakdownChartInst.destroy();
+    financeBreakdownChartInst = new Chart(canvas.getContext('2d'), {
+        type: 'doughnut',
+        data: {
+            labels: ['Revenue', 'Expenses'],
+            datasets: [{ data: [Math.max(0, Number(latest.revenue) || 0), Math.max(0, Number(latest.expenses) || 0)], backgroundColor: ['#38bdf8', '#2dd4bf'], borderColor: '#111827', borderWidth: 3 }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false, cutout: '68%',
+            plugins: { legend: { position: 'bottom', labels: { color: '#cbd5e1', font: { family: 'Inter' } } } }
+        }
+    });
+}
+
+function renderDashboardRecentInvoices(invoices) {
+    const tbody = document.getElementById('dashboardRecentInvoices');
+    if (!tbody) return;
+    const latest = [...invoices].sort((a, b) => new Date(b.issueDate || 0) - new Date(a.issueDate || 0)).slice(0, 6);
+    if (!latest.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="p-5 text-center text-slate-500">No invoices in the selected scope.</td></tr>';
+        return;
+    }
+    const statusLabels = {
+        Paid: 'Paid', 'Partially Paid': 'Partially Paid', Issued: 'Issued',
+        Draft: 'Draft', Pending: 'Pending', Overdue: 'Overdue',
+        'Voided/Returned': 'Voided / Returned', Returned: 'Returned'
+    };
+    tbody.innerHTML = latest.map(invoice => {
+        const total = Math.max(0, Number(invoice.grandTotal) || 0);
+        const paid = Math.min(total, Math.max(0, Number(invoice.paidAmount) || 0));
+        const percent = total > 0 ? Math.round((paid / total) * 100) : 0;
+        const overdue = Number(invoice.remainingBalance) > 0 && invoice.dueDate && new Date(invoice.dueDate) < new Date();
+        const status = overdue ? 'Overdue' : (invoice.status || 'Draft');
+        const color = status === 'Paid' ? 'bg-emerald-50 text-emerald-800' :
+            status === 'Overdue' ? 'bg-rose-50 text-rose-800' :
+                status === 'Draft' || status === 'Pending' ? 'bg-amber-50 text-amber-800' : 'bg-sky-50 text-sky-800';
+        return `<tr class="border-b border-slate-100">
+            <td class="p-3 font-mono font-bold">${escapeHtml(invoice.invoiceNumber || `#${invoice.invoiceID}`)}</td>
+            <td class="p-3">${escapeHtml(invoice.customerName || invoice.customer?.customerName || '—')}</td>
+            <td class="p-3">${invoice.issueDate ? new Date(invoice.issueDate).toLocaleDateString('en-US') : '—'}</td>
+            <td class="p-3 font-mono" dir="ltr">${formatCurrency(total)}</td>
+            <td class="p-3"><div class="flex items-center gap-2"><div class="h-1.5 w-16 overflow-hidden rounded-full bg-slate-200"><div class="h-full rounded-full bg-teal-600" style="width:${percent}%"></div></div><span class="font-mono">${percent}%</span></div></td>
+            <td class="p-3"><span class="status-badge rounded-full px-2 py-1 ${color}">${escapeHtml(statusLabels[status] || status)}</span></td>
+        </tr>`;
+    }).join('');
+}
+
+function renderDashboardSparkline(canvasId, values, color) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas || !values.length) return;
+    const context = canvas.getContext('2d');
+    const width = canvas.width = Math.max(100, canvas.clientWidth * 2);
+    const height = canvas.height = Math.max(36, canvas.clientHeight * 2);
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const range = max - min || 1;
+    context.clearRect(0, 0, width, height);
+    context.beginPath();
+    values.forEach((value, index) => {
+        const x = values.length === 1 ? width / 2 : (index / (values.length - 1)) * (width - 4) + 2;
+        const y = height - 3 - ((value - min) / range) * (height - 6);
+        if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
+    });
+    context.strokeStyle = color;
+    context.lineWidth = 3;
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    context.stroke();
+}
+
+async function loadDashboardBranchPerformance() {
+    const canvas = document.getElementById('branchPerformanceChart');
+    if (!canvas || typeof Chart === 'undefined') return;
+    const branches = currentBranchId
+        ? globalBranches.filter(branch => Number(branch.branchID) === Number(currentBranchId))
+        : globalBranches.slice(0, 8);
+    if (!branches.length) return;
+    try {
+        const results = await Promise.all(branches.map(async branch => {
+            const response = await apiFetch(`${API_URL}/Dashboard/kpis?branchId=${encodeURIComponent(branch.branchID)}`);
+                if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Could not load a branch performance summary.'));
+            return { branch, ...(await response.json()) };
+        }));
+        if (branchPerformanceChartInst) branchPerformanceChartInst.destroy();
+        branchPerformanceChartInst = new Chart(canvas.getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: results.map(item => item.branch.code),
+                datasets: [
+                    { label: 'Sales', data: results.map(item => Number(item.totalRevenueBase) || 0), backgroundColor: '#0284c7', borderRadius: 5 },
+                    { label: 'Gross Profit', data: results.map(item => Number(item.netGrossProfit) || 0), backgroundColor: '#0d9488', borderRadius: 5 }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { position: 'bottom', labels: { color: '#cbd5e1', font: { family: 'Inter', size: 10 } } } },
+                scales: { x: { ticks: { color: '#94a3b8' }, grid: { display: false } }, y: { ticks: { color: '#94a3b8' }, grid: { color: '#263449' } } }
+            }
+        });
+    } catch (error) {
+        console.error(error);
+        showToast(error.message || 'Could not load the branch comparison.', 'error');
+    }
+}
+
+async function loadDashboardKpis() {
+    try {
+        const response = await apiFetch(`${API_URL}/Dashboard/kpis`);
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Could not load performance indicators.'));
+        const data = await response.json();
+        const setText = (id, value) => {
+            const element = document.getElementById(id);
+            if (element && value !== undefined && value !== null) element.textContent = value;
+        };
+        setText('kpiTotalRevenueBase', formatCurrency(data.totalRevenueBase));
+        setText('kpiNetGrossProfit', data.netGrossProfit === null ? '—' : formatCurrency(data.netGrossProfit));
+        setText('kpiProfitMarginPct', data.profitMarginPercent === null ? '—' : `${Number(data.profitMarginPercent).toFixed(2)}%`);
+        setText('kpiVatCollected', formatCurrency(data.vatCollected));
+        setText('kpiInvoicesSubtext', `${Number(data.activeInvoicesCount) || 0} active invoices`);
+        setText('invStatsCount', `${Number(data.activeInvoicesCount) || 0} invoices • ${Number(data.salesOrdersCount) || 0} sales orders`);
+
+        const currencyBody = document.getElementById('dashboardCurrencyBreakdown');
+        if (currencyBody) {
+            currencyBody.innerHTML = (data.salesByCurrency || []).map(item => `
+                <tr class="border-b border-slate-100">
+                    <td class="p-2.5 font-mono font-bold">${escapeHtml(item.currencyCode)}</td>
+                    <td class="p-2.5">${Number(item.invoicesCount) || 0}</td>
+                    <td class="p-2.5 font-mono" dir="ltr">${formatCurrency(item.originalTotal)}</td>
+                    <td class="p-2.5 font-mono" dir="ltr">${formatCurrency(item.vatTotal)}</td>
+                    <td class="p-2.5 font-mono font-bold text-sky-700" dir="ltr">${formatCurrency(item.baseCurrencyTotal)}</td>
+                </tr>`).join('') || '<tr><td colspan="5" class="p-5 text-center text-slate-500">No sales in the selected scope.</td></tr>';
+        }
+
+        const salesmenBody = document.getElementById('dashboardTopSalesmen');
+        if (salesmenBody) {
+            salesmenBody.innerHTML = (data.topSalesmen || []).map((item, index) => `
+                <tr class="border-b border-slate-100">
+                    <td class="p-2.5 font-mono text-slate-500">${index + 1}</td>
+                    <td class="p-2.5 font-bold">${escapeHtml(item.salesmanName || 'غير محدد')}</td>
+                    <td class="p-2.5">${Number(item.invoicesCount) || 0}</td>
+                    <td class="p-2.5 font-mono font-bold text-sky-700" dir="ltr">${formatCurrency(item.totalSalesBase)}</td>
+                    ${data.canViewMargins ? `<td class="p-2.5 font-mono text-teal-700" dir="ltr">${formatCurrency(item.totalProfitBase)}</td>` : ''}
+                </tr>`).join('') || '<tr><td colspan="5" class="p-5 text-center text-slate-500">لا توجد بيانات مندوبي مبيعات.</td></tr>';
+        }
+
+        const stockAlerts = document.getElementById('dashboardLowStockAlerts');
+        if (stockAlerts) {
+            stockAlerts.innerHTML = (data.lowStockAlerts || []).slice(0, 6).map(item => `
+                <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-amber-50 border border-amber-100">
+                    <span class="font-bold text-slate-700">${escapeHtml(item.productName || item.sku || '')}</span>
+                    <span class="font-mono font-bold text-amber-800">${Number(item.stockQuantity) || 0} / ${Number(item.reorderLevel) || 0}</span>
+                </div>`).join('') || '<div class="p-3 text-center text-slate-500">لا توجد تنبيهات مخزون منخفض.</div>';
+        }
+    } catch (error) {
+        console.error(error);
+        showToast(error.message || 'تعذر تحميل مؤشرات الأداء.', 'error');
+    }
+}
+
+async function loadSalesRepPerformance() {
+    const body = document.getElementById('salesRepPerformanceBody');
+    if (!body) return;
+    body.innerHTML = '<tr><td colspan="6" class="p-5 text-center text-slate-400">Loading sales performance…</td></tr>';
+    try {
+        const branchQuery = currentBranchId ? `?branchId=${encodeURIComponent(currentBranchId)}` : '';
+        const response = await apiFetch(`${API_URL}/Dashboard/kpis${branchQuery}`);
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Could not load sales representative performance.'));
+        const data = await response.json();
+        const representatives = data.topSalesmen || [];
+        const invoiceCount = representatives.reduce((total, rep) => total + (Number(rep.invoicesCount) || 0), 0);
+        const count = document.getElementById('salesRepCount');
+        const invoices = document.getElementById('salesRepInvoiceCount');
+        if (count) count.textContent = String(representatives.length);
+        if (invoices) invoices.textContent = String(invoiceCount);
+        body.innerHTML = representatives.length ? representatives.map((rep, index) => `
+            <tr class="border-b border-slate-800">
+                <td class="p-3 font-mono text-slate-400">${index + 1}</td>
+                <td class="p-3 font-semibold">${escapeHtml(rep.salesmanName || 'Unassigned')}</td>
+                <td class="p-3">${escapeHtml(rep.role || 'Staff')}</td>
+                <td class="p-3 font-mono">${Number(rep.invoicesCount) || 0}</td>
+                <td class="p-3 font-mono font-bold text-sky-300">${formatCurrency(rep.totalSalesBase)}</td>
+                <td class="p-3 font-mono text-teal-300" data-margin-only="true">${data.canViewMargins ? formatCurrency(rep.totalProfitBase) : 'Restricted'}</td>
+            </tr>`).join('') :
+            '<tr><td colspan="6" class="p-5 text-center text-slate-400">No posted sales found in the selected branch scope.</td></tr>';
+        applyRolePermissions(currentUserRole);
+    } catch (error) {
+        body.innerHTML = `<tr><td colspan="6" class="p-5 text-center text-rose-300">${escapeHtml(error.message || 'Could not load sales performance.')}</td></tr>`;
+        showToast(error.message || 'Could not load sales representative performance.', 'error');
+    }
+}
+
+function renderDashboardInvoiceHealth(invoices) {
+    const canvas = document.getElementById('statusChart');
+    if (!canvas || typeof Chart === 'undefined') return;
+    const statuses = ['Paid', 'Partially Paid', 'Issued', 'Draft', 'Overdue'];
+    const counts = statuses.map(status => invoices.filter(invoice => {
+        const normalized = String(invoice.status || '').toLowerCase();
+        return status === 'Overdue'
+            ? Number(invoice.remainingBalance) > 0 && invoice.dueDate && new Date(invoice.dueDate) < new Date()
+            : normalized === status.toLowerCase();
+    }).length);
+    if (statusChartInst) statusChartInst.destroy();
+    statusChartInst = new Chart(canvas.getContext('2d'), {
+        type: 'doughnut',
+        data: {
+            labels: ['Paid', 'Partially Paid', 'Due', 'Draft', 'Overdue'],
+            datasets: [{ data: counts, backgroundColor: ['#2dd4bf', '#38bdf8', '#fbbf24', '#64748b', '#fb7185'], borderColor: '#111827', borderWidth: 3 }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom', labels: { color: '#cbd5e1', font: { family: 'Inter' } } } },
+            cutout: '68%'
+        }
+    });
+}
+
+const importCsvTemplates = {
+    Products: {
+        headers: ['sku', 'productName', 'unitPrice', 'costPrice', 'retailPrice', 'wholesalePrice', 'specialPrice', 'reorderLevel'],
+        sample: ['SKU-EXAMPLE', 'منتج تجريبي', '10.000', '6.000', '10.000', '8.000', '9.000', '5']
+    },
+    ProductPrices: {
+        headers: ['productID', 'customerID', 'branchID', 'priceTier', 'currencyCode', 'unitPrice', 'isActive'],
+        sample: ['1', '', '', 'Retail', 'KWD', '10.000', 'true']
+    },
+    StockMovements: {
+        headers: ['productID', 'movementType', 'sourceWarehouseID', 'destinationWarehouseID', 'quantity', 'reference', 'reason', 'createdAt'],
+        sample: ['1', 'StockIn', '', '1', '10', 'OPENING-001', 'رصيد افتتاحي', '2026-01-01']
+    },
+    Invoices: {
+        headers: ['invoiceNumber', 'documentType', 'customerID', 'warehouseID', 'issueDate', 'dueDate', 'paymentTerms', 'currencyCode', 'exchangeRate', 'taxRate', 'paidAmount', 'productID', 'quantity', 'unitPrice', 'discountRate', 'priceTierUsed', 'itemDescription'],
+        sample: ['INV-EXAMPLE', 'Invoice', '1', '1', '2026-01-01', '2026-01-31', 'Cash', 'KWD', '1', '0', '0', '1', '1', '10.000', '0', 'Retail', 'بند تجريبي']
+    }
+};
+
+function initializeImportCenter() {
+    const branchSelect = document.getElementById('importBranchId');
+    if (branchSelect && globalBranches.length) {
+        const selectedBranch = currentBranchId ? String(currentBranchId) : '';
+        branchSelect.innerHTML = '<option value="">اختر الفرع</option>' + globalBranches
+            .map(branch => `<option value="${branch.branchID}">${escapeHtml(branch.code)} - ${escapeHtml(branch.nameEn || branch.nameAr)}</option>`)
+            .join('');
+        branchSelect.value = selectedBranch;
+    }
+    updateImportHelp();
+    loadImportWarehouses();
+}
+
+async function loadImportWarehouses() {
+    const warehouseSelect = document.getElementById('importWarehouseId');
+    if (!warehouseSelect) return;
+    const previous = warehouseSelect.value;
+    warehouseSelect.innerHTML = '<option value="">جارٍ تحميل المستودعات...</option>';
+    try {
+        const response = await apiFetch(`${API_URL}/Warehouses`, { includeBranchContext: false });
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'تعذر تحميل المستودعات.'));
+        const branchId = Number(document.getElementById('importBranchId')?.value || 0);
+        const warehouses = await response.json();
+        const filtered = warehouses.filter(warehouse => !branchId || Number(warehouse.branchID) === branchId);
+        warehouseSelect.innerHTML = '<option value="">اختر المستودع</option>' + filtered.map(warehouse =>
+            `<option value="${warehouse.warehouseID}">${escapeHtml(warehouse.warehouseName)}</option>`).join('');
+        if (filtered.some(warehouse => String(warehouse.warehouseID) === previous)) warehouseSelect.value = previous;
+    } catch (error) {
+        warehouseSelect.innerHTML = '<option value="">تعذر تحميل المستودعات</option>';
+        setStatusMessage('importStatus', error.message, true);
+    }
+}
+
+function updateImportHelp() {
+    const entity = document.getElementById('importEntity')?.value || 'Products';
+    const template = importCsvTemplates[entity];
+    const help = document.getElementById('importHelp');
+    if (help && template) {
+        help.innerHTML = `<strong>Required columns:</strong> <span class="font-mono">${escapeHtml(template.headers.join(', '))}</span><br>
+            Upload a UTF-8 CSV with a header row, or JSON as an array of records or an object containing a rows array. Common Arabic and English column aliases are supported. Repeat an invoice number across rows to group its line items. Product imports do not set opening stock; use a separate stock movement for opening quantities.`;
+    }
+    importPreviewPassed = false;
+    const startButton = document.getElementById('btnStartDataImport');
+    if (startButton) startButton.disabled = true;
+}
+
+async function generateErpTestData() {
+    if (!window.confirm('This creates persistent, interconnected test records in the database. It is idempotent and will not create duplicates. Continue?')) return;
+    const button = document.getElementById('btnGenerateTestData');
+    const status = document.getElementById('importStatus');
+    if (button) button.disabled = true;
+    if (status) status.textContent = 'Generating interconnected test data. This may take a moment...';
+    try {
+        const response = await apiFetch(`${API_URL}/TestData/generate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            includeBranchContext: false,
+            body: JSON.stringify({ confirmation: 'GENERATE_SAMPLE_DATA' })
+        });
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Could not generate test data.'));
+        const result = await response.json();
+        const summary = result.alreadyGenerated
+            ? `Test data already exists; no duplicates were created. Branch ${result.branchCode || 'NT-DEMO-01'}, products ${result.products || 0}, invoices ${result.invoices || 0}.`
+            : `Test data generated. Branch ${result.branchCode}, products ${result.products}, invoices ${result.invoices}, journal entries ${result.journalEntries}.`;
+        if (status) status.textContent = summary;
+        showToast(summary, 'success');
+        await Promise.all([
+            loadBranches(),
+            loadDashboardKpis(),
+            loadInvoicesTable(),
+            loadProductsTable(),
+            loadCustomersTable(),
+            loadWarehousesTable(true),
+            loadStockModule()
+        ]);
+        initializeImportCenter();
+    } catch (error) {
+        if (status) status.textContent = error.message || 'Could not generate test data.';
+        showToast(error.message || 'Could not generate test data.', 'error');
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+async function downloadSampleStockCsv() {
+    const button = document.getElementById('btnDownloadSampleData');
+    if (button) button.disabled = true;
+    try {
+        const response = await apiFetch(`${API_URL}/TestData/sample-stock-csv?rows=500`, { includeBranchContext: false });
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Could not download the sample movement file.'));
+        const blob = await response.blob();
+        const demoBranchId = response.headers.get('X-Demo-Branch-ID');
+        const demoWarehouseId = response.headers.get('X-Demo-Warehouse-ID');
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'NewTrina_Sample_StockMovements.csv';
+        link.click();
+        URL.revokeObjectURL(url);
+        const affectStock = document.getElementById('importAffectStock');
+        if (affectStock) affectStock.checked = false;
+        const entity = document.getElementById('importEntity');
+        if (entity) entity.value = 'StockMovements';
+        const branch = document.getElementById('importBranchId');
+        if (branch && demoBranchId) branch.value = demoBranchId;
+        await loadImportWarehouses();
+        const warehouse = document.getElementById('importWarehouseId');
+        if (warehouse && demoWarehouseId) warehouse.value = demoWarehouseId;
+        updateImportHelp();
+        invalidateImportPreviewForSettingsChange();
+        const status = document.getElementById('importStatus');
+        if (status) status.textContent = 'Downloaded 500 sample movements. Stock Movements is selected and stock effects are disabled for a safe historical preview/import.';
+        showToast('Sample CSV downloaded. Review the branch and warehouse, then preview the file.', 'success');
+    } catch (error) {
+        showToast(error.message || 'Could not download the sample movement file.', 'error');
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+function invalidateImportPreviewForSettingsChange() {
+    importPreviewPassed = false;
+    parsedImportRows = [];
+    parsedImportRowNumbers = [];
+    const startButton = document.getElementById('btnStartDataImport');
+    if (startButton) startButton.disabled = true;
+}
+
+function downloadImportTemplate() {
+    const entity = document.getElementById('importEntity')?.value || 'Products';
+    const template = importCsvTemplates[entity];
+    if (!template) return;
+    const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const content = '\uFEFF' + [template.headers, template.sample].map(row => row.map(quote).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `NewTrina_${entity}_template.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+}
+
+function parseCsvDocument(text) {
+    text = text.replace(/^\uFEFF/, '');
+    const firstLine = text.split(/\r?\n/, 1)[0] || '';
+    const candidates = [',', ';', '\t'];
+    let delimiter = ',';
+    let maxCount = -1;
+    for (const candidate of candidates) {
+        let count = 0;
+        let inQuotes = false;
+        for (let index = 0; index < firstLine.length; index++) {
+            if (firstLine[index] === '"' && firstLine[index + 1] === '"') index++;
+            else if (firstLine[index] === '"') inQuotes = !inQuotes;
+            else if (!inQuotes && firstLine[index] === candidate) count++;
+        }
+        if (count > maxCount) {
+            delimiter = candidate;
+            maxCount = count;
+        }
+    }
+    if (maxCount < 1) throw new Error('تعذر اكتشاف فاصل أعمدة CSV؛ استخدم فاصلة أو فاصلة منقوطة أو جدولة.');
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let quoted = false;
+    for (let index = 0; index < text.length; index++) {
+        const char = text[index];
+        if (quoted) {
+            if (char === '"' && text[index + 1] === '"') {
+                cell += '"';
+                index++;
+            } else if (char === '"') {
+                quoted = false;
+            } else {
+                cell += char;
+            }
+        } else if (char === '"') {
+            quoted = true;
+        } else if (char === delimiter) {
+            row.push(cell);
+            cell = '';
+        } else if (char === '\n' || char === '\r') {
+            if (char === '\r' && text[index + 1] === '\n') index++;
+            row.push(cell);
+            if (row.some(value => value.trim() !== '')) rows.push(row);
+            row = [];
+            cell = '';
+        } else {
+            cell += char;
+        }
+    }
+    if (quoted) throw new Error('ملف CSV يحتوي على علامة اقتباس غير مغلقة.');
+    row.push(cell);
+    if (row.some(value => value.trim() !== '')) rows.push(row);
+    if (rows.length < 2) throw new Error('يجب أن يحتوي CSV على عناوين وصف بيانات واحد على الأقل.');
+    const headers = rows[0].map(header => header.trim());
+    if (headers.some(header => !header)) throw new Error('لا يجوز أن يكون عنوان عمود CSV فارغاً.');
+    return rows.slice(1).map((cells, rowIndex) => {
+        if (cells.length > headers.length) throw new Error(`الصف ${rowIndex + 2} يحتوي أعمدة أكثر من صف العناوين.`);
+        return Object.fromEntries(headers.map((header, index) => [header, (cells[index] || '').trim()]));
+    });
+}
+
+function convertImportCsvRows(entity, records) {
+    const errors = [];
+    const aliases = {
+        sku: ['itemcode', 'productcode', 'code', 'رمز الصنف'],
+        productname: ['name', 'description', 'itemname', 'اسم المنتج', 'اسم الصنف'],
+        productid: ['productid', 'product_id', 'itemid', 'معرف الصنف'],
+        customerid: ['customer_id', 'معرف العميل'],
+        branchid: ['branch_id', 'معرف الفرع'],
+        warehouseid: ['warehouse_id', 'معرف المستودع'],
+        sourcewarehouseid: ['source_warehouse_id', 'مستودع المصدر'],
+        destinationwarehouseid: ['destination_warehouse_id', 'مستودع الوجهة'],
+        movementtype: ['movement_type', 'type', 'نوع الحركة'],
+        quantity: ['qty', 'الكمية'],
+        unitprice: ['unit_price', 'price', 'سعر الوحدة'],
+        costprice: ['cost_price', 'تكلفة الوحدة'],
+        pricetier: ['price_tier', 'فئة السعر'],
+        currencycode: ['currency_code', 'العملة'],
+        invoicenumber: ['invoice_number', 'رقم الفاتورة'],
+        issuedate: ['issue_date', 'تاريخ الإصدار'],
+        duedate: ['due_date', 'تاريخ الاستحقاق'],
+        paidamount: ['paid_amount', 'المبلغ المدفوع'],
+        taxrate: ['tax_rate', 'نسبة الضريبة']
+    };
+    records = records.map(record => {
+        const normalized = { ...record };
+        for (const [canonical, alternatives] of Object.entries(aliases)) {
+            const existing = Object.keys(normalized).find(key => key.toLowerCase() === canonical);
+            if (existing) continue;
+            const alias = Object.keys(normalized).find(key => alternatives.includes(key.toLowerCase()));
+            if (alias) normalized[canonical] = normalized[alias];
+        }
+        return normalized;
+    });
+    const value = (record, name) => {
+        const key = Object.keys(record).find(candidate => candidate.toLowerCase() === name.toLowerCase());
+        return key ? record[key] : '';
+    };
+    const number = (record, field, rowNumber, fallback = 0, integer = false) => {
+        const raw = value(record, field);
+        if (!raw) return fallback;
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed) || (integer && !Number.isInteger(parsed))) {
+            errors.push({ rowNumber, message: `القيمة '${field}' يجب أن تكون ${integer ? 'عدداً صحيحاً' : 'رقماً'}.` });
+            return fallback;
+        }
+        return parsed;
+    };
+    const text = (record, field) => value(record, field);
+
+    if (entity === 'Products') return { rows: records.map((record, index) => ({
+        sku: text(record, 'sku'), productName: text(record, 'productName'),
+        unitPrice: number(record, 'unitPrice', index + 2), costPrice: number(record, 'costPrice', index + 2),
+        retailPrice: number(record, 'retailPrice', index + 2), wholesalePrice: number(record, 'wholesalePrice', index + 2),
+        specialPrice: number(record, 'specialPrice', index + 2), reorderLevel: number(record, 'reorderLevel', index + 2, 10, true),
+        stockQuantity: 0, isActive: true
+    })), errors, rowNumbers: records.map((_, index) => index + 2) };
+    if (entity === 'ProductPrices') return { rows: records.map((record, index) => ({
+        productID: number(record, 'productID', index + 2, 0, true),
+        customerID: text(record, 'customerID') ? number(record, 'customerID', index + 2, 0, true) : null,
+        branchID: text(record, 'branchID') ? number(record, 'branchID', index + 2, 0, true) : null,
+        priceTier: text(record, 'priceTier') || 'Retail',
+        currencyCode: text(record, 'currencyCode') || 'KWD',
+        unitPrice: number(record, 'unitPrice', index + 2),
+        isActive: !['false', '0', 'no'].includes(text(record, 'isActive').toLowerCase())
+    })), errors, rowNumbers: records.map((_, index) => index + 2) };
+    if (entity === 'StockMovements') return { rows: records.map((record, index) => ({
+        productID: number(record, 'productID', index + 2, 0, true),
+        movementType: text(record, 'movementType'),
+        sourceWarehouseID: text(record, 'sourceWarehouseID') ? number(record, 'sourceWarehouseID', index + 2, 0, true) : null,
+        destinationWarehouseID: text(record, 'destinationWarehouseID') ? number(record, 'destinationWarehouseID', index + 2, 0, true) : null,
+        quantity: number(record, 'quantity', index + 2, 0, true),
+        reference: text(record, 'reference'), reason: text(record, 'reason'),
+        createdAt: text(record, 'createdAt') || null
+    })), errors, rowNumbers: records.map((_, index) => index + 2) };
+    const invoices = new Map();
+    const invoiceRowNumbers = new Map();
+    records.forEach((record, index) => {
+        const rowNumber = index + 2;
+        const invoiceNumber = text(record, 'invoiceNumber');
+        if (!invoiceNumber) {
+            errors.push({ rowNumber, message: 'رقم الفاتورة مطلوب لتجميع البنود.' });
+            return;
+        }
+        let invoice = invoices.get(invoiceNumber);
+        if (!invoice) {
+            invoice = {
+                invoiceNumber, documentType: text(record, 'documentType') || 'Invoice',
+                customerID: number(record, 'customerID', rowNumber, 0, true),
+                warehouseID: number(record, 'warehouseID', rowNumber, 0, true),
+                issueDate: text(record, 'issueDate') || new Date().toISOString().slice(0, 10),
+                dueDate: text(record, 'dueDate') || new Date().toISOString().slice(0, 10),
+                paymentTerms: text(record, 'paymentTerms') || 'Cash',
+                currencyCode: text(record, 'currencyCode') || 'KWD',
+                exchangeRate: number(record, 'exchangeRate', rowNumber, 1),
+                taxRate: number(record, 'taxRate', rowNumber),
+                paidAmount: number(record, 'paidAmount', rowNumber),
+                items: []
+            };
+            invoices.set(invoiceNumber, invoice);
+            invoiceRowNumbers.set(invoiceNumber, rowNumber);
+        } else if (Number(invoice.customerID) !== number(record, 'customerID', rowNumber, 0, true) ||
+            Number(invoice.warehouseID) !== number(record, 'warehouseID', rowNumber, 0, true)) {
+            errors.push({ rowNumber, message: `بيانات العميل أو المستودع غير متطابقة للفواتير ${invoiceNumber}.` });
+        }
+        invoice.items.push({
+            productID: number(record, 'productID', rowNumber, 0, true),
+            quantity: number(record, 'quantity', rowNumber, 0, true),
+            unitPrice: number(record, 'unitPrice', rowNumber),
+            discountRate: number(record, 'discountRate', rowNumber),
+            priceTierUsed: text(record, 'priceTierUsed') || 'Retail',
+            description: text(record, 'itemDescription')
+        });
+    });
+    return { rows: Array.from(invoices.values()), errors, rowNumbers: Array.from(invoiceRowNumbers.values()) };
+}
+
+function renderImportResults(results) {
+    const tbody = document.getElementById('importResultsBody');
+    if (!tbody) return;
+    tbody.innerHTML = results.length ? results.map(result => `
+        <tr class="border-b border-slate-100"><td class="p-3 font-mono">${result.rowNumber}</td>
+        <td class="p-3"><span class="status-badge rounded-full px-2 py-1 ${result.color || (result.success ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800')}">${escapeHtml(result.label || (result.success ? 'Valid / Imported' : 'Skipped / Error'))}</span></td>
+        <td class="p-3">${escapeHtml(result.message || '')}</td></tr>`).join('') :
+        '<tr><td colspan="3" class="p-5 text-center text-slate-500">No results.</td></tr>';
+}
+
+async function readImportFile() {
+    const file = document.getElementById('importCsvFile')?.files?.[0];
+    if (!file) throw new Error('Choose a CSV or JSON file first.');
+    if (file.size > 10 * 1024 * 1024) throw new Error('The file exceeds the 10 MB limit.');
+    const text = await file.text();
+    const entity = document.getElementById('importEntity')?.value || 'Products';
+    const isJson = /\.json$/i.test(file.name) || /^[\s\uFEFF]*[\[{]/.test(text);
+    let records;
+    if (isJson) {
+        let data;
+        try { data = JSON.parse(text.replace(/^\uFEFF/, '')); }
+        catch (error) { throw new Error(`Could not parse JSON: ${error.message}`); }
+        records = Array.isArray(data) ? data : data?.rows;
+        if (!Array.isArray(records) || !records.every(record => record && typeof record === 'object' && !Array.isArray(record))) {
+            throw new Error('JSON must contain an array of objects or an object with a rows array.');
+        }
+        parsedImportRows = records;
+        parsedImportRowNumbers = records.map((_, index) => index + 2);
+        return { entity, records, conversionErrors: [] };
+    } else {
+        records = parseCsvDocument(text);
+    }
+    const converted = convertImportCsvRows(entity, records);
+    parsedImportRows = converted.rows;
+    parsedImportRowNumbers = converted.rowNumbers;
+    return { entity, records, conversionErrors: converted.errors };
+}
+
+async function previewDataImport() {
+    const status = document.getElementById('importStatus');
+    const button = document.querySelector('button[onclick="previewDataImport()"]');
+    if (button) button.disabled = true;
+    importPreviewPassed = false;
+    const startButton = document.getElementById('btnStartDataImport');
+    if (startButton) startButton.disabled = true;
+    try {
+        const { entity, conversionErrors } = await readImportFile();
+        if (conversionErrors.length) {
+            const validRows = parsedImportRows.map((_, index) => ({
+                rowNumber: parsedImportRowNumbers[index],
+                success: true,
+                label: 'Preview not run',
+                color: 'bg-sky-50 text-sky-800',
+                message: 'This row was not validated because other file errors were found.'
+            }));
+            renderImportResults([...validRows, ...conversionErrors].sort((a, b) => a.rowNumber - b.rowNumber));
+            const startButton = document.getElementById('btnStartDataImport');
+            if (startButton) startButton.disabled = true;
+            throw new Error(`Could not parse ${conversionErrors.length} values. Readable rows were retained; review the errors and correct the file before importing.`);
+        }
+        const branchID = Number(document.getElementById('importBranchId')?.value || 0) || null;
+        const warehouseID = Number(document.getElementById('importWarehouseId')?.value || 0) || null;
+        const batchSize = Number(document.getElementById('importBatchSize')?.value || 50);
+        if (batchSize < 1 || batchSize > 100 || !Number.isInteger(batchSize)) throw new Error('Batch size must be a whole number from 1 to 100.');
+        if (['Invoices', 'StockMovements'].includes(entity) && !warehouseID) throw new Error('Select a target warehouse before previewing.');
+        const results = [];
+        let valid = 0;
+        for (let offset = 0; offset < parsedImportRows.length; offset += batchSize) {
+            const rows = parsedImportRows.slice(offset, offset + batchSize);
+            const response = await apiFetch(`${API_URL}/DataImports/preview`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                includeBranchContext: false,
+                body: JSON.stringify({
+                    entity, rows, branchID, warehouseID,
+                    batchSize, affectStock: !!document.getElementById('importAffectStock')?.checked
+                })
+            });
+            if (!response.ok) throw new Error(await getApiErrorMessage(response, `Could not validate rows starting at ${parsedImportRowNumbers[offset]}.`));
+            const preview = await response.json();
+            valid += Number(preview.valid) || 0;
+            (preview.rows || []).forEach(result => results.push({
+                ...result, rowNumber: parsedImportRowNumbers[offset + result.rowNumber - 1] ?? offset + result.rowNumber
+            }));
+        }
+        renderImportResults(results);
+        importPreviewPassed = results.some(result => result.success) && parsedImportRows.length > 0;
+        const startButton = document.getElementById('btnStartDataImport');
+        if (startButton) startButton.disabled = !importPreviewPassed;
+        if (status) status.textContent = `Previewed ${parsedImportRows.length} rows: ${valid} valid, ${parsedImportRows.length - valid} need review.`;
+    } catch (error) {
+        if (status) status.textContent = error.message || 'Could not preview the file.';
+        showToast(error.message || 'Could not preview the file.', 'error');
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+async function startDataImport() {
+    if (!importPreviewPassed || !parsedImportRows.length) {
+        showToast('Preview and validate the file before importing.', 'error');
+        return;
+    }
+    const startButton = document.getElementById('btnStartDataImport');
+    const progress = document.getElementById('importProgress');
+    const status = document.getElementById('importStatus');
+    const batchSize = Number(document.getElementById('importBatchSize')?.value || 50);
+    const entity = document.getElementById('importEntity')?.value || 'Products';
+    const branchID = Number(document.getElementById('importBranchId')?.value || 0) || null;
+    const warehouseID = Number(document.getElementById('importWarehouseId')?.value || 0) || null;
+    const affectStock = !!document.getElementById('importAffectStock')?.checked;
+    if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 100) {
+        showToast('Batch size must be a whole number from 1 to 100.', 'error');
+        return;
+    }
+    if (startButton) startButton.disabled = true;
+    if (progress) { progress.classList.remove('hidden'); progress.value = 0; }
+    const results = [];
+    let imported = 0;
+    try {
+        for (let offset = 0; offset < parsedImportRows.length; offset += batchSize) {
+            const rows = parsedImportRows.slice(offset, offset + batchSize);
+            const response = await apiFetch(`${API_URL}/DataImports/batch`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                includeBranchContext: false,
+                body: JSON.stringify({ entity, rows, branchID, warehouseID, affectStock, batchSize })
+            });
+            if (!response.ok) throw new Error(await getApiErrorMessage(response, `Import batch failed at row ${offset + 1}.`));
+            const batchResult = await response.json();
+            imported += Number(batchResult.imported) || 0;
+            (batchResult.results || []).forEach(result => results.push({
+                ...result, rowNumber: parsedImportRowNumbers[offset + result.rowNumber - 1] ?? offset + result.rowNumber
+            }));
+            if (progress) progress.value = Math.round(((offset + rows.length) / parsedImportRows.length) * 100);
+            if (status) status.textContent = `Progress: ${Math.min(offset + rows.length, parsedImportRows.length)} / ${parsedImportRows.length} rows — ${imported} imported.`;
+            renderImportResults(results);
+        }
+        if (status) status.textContent = `Import complete: ${imported} succeeded, ${parsedImportRows.length - imported} skipped/failed out of ${parsedImportRows.length}.`;
+        showToast(`Imported ${imported} of ${parsedImportRows.length} rows.`, imported === parsedImportRows.length ? 'success' : 'error');
+        importPreviewPassed = false;
+    } catch (error) {
+        if (status) status.textContent = error.message || 'Import stopped because of an error.';
+        showToast(error.message || 'Import stopped because of an error.', 'error');
+    } finally {
+        if (startButton) startButton.disabled = true;
+        if (progress) progress.classList.add('hidden');
+    }
 }
 
 function exportCurrentStatementToCSV() {
@@ -3229,7 +5024,7 @@ function exportAuditLogsToCSV() {
     const headers = ['#', 'الإجراء', 'الكيان', 'المعرّف', 'التاريخ', 'المنفذ', 'التفاصيل'];
     const rows = globalAuditLogs.map(log => [
         log.logID, log.action, log.entityName, log.entityID,
-        log.timestamp ? new Date(log.timestamp).toLocaleString('ar-EG') : '',
+        log.timestamp ? new Date(log.timestamp).toLocaleString('en-US') : '',
         log.performedBy, log.details || ''
     ]);
     exportToCsv('سجل_التدقيق', headers, rows);
@@ -3244,5 +5039,42 @@ function closePrintModal() {
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
+    document.documentElement.lang = 'en';
+    document.documentElement.dir = 'ltr';
+    const nativeConfirm = window.confirm.bind(window);
+    window.confirm = message => nativeConfirm(translateEnglishText(message));
+    if (window.Chart) {
+        Chart.defaults.color = '#94a3b8';
+        Chart.defaults.borderColor = '#263449';
+        Chart.defaults.font.family = 'Inter, Segoe UI, sans-serif';
+    }
+    localizeEnglishUi();
+    const localizationObserver = new MutationObserver(records => {
+        for (const record of records) {
+            if (record.type === 'characterData' && /[\u0600-\u06ff]/.test(record.target.nodeValue || '')) {
+                const translated = translateEnglishText(record.target.nodeValue);
+                if (translated !== record.target.nodeValue) record.target.nodeValue = translated;
+            }
+            record.addedNodes?.forEach(node => {
+                if (node.nodeType === Node.ELEMENT_NODE) localizeEnglishUi(node);
+                else if (node.nodeType === Node.TEXT_NODE) {
+                    const translated = translateEnglishText(node.nodeValue);
+                    if (translated !== node.nodeValue) node.nodeValue = translated;
+                }
+            });
+        }
+    });
+    localizationObserver.observe(document.body, { subtree: true, childList: true, characterData: true });
+    const invalidateImportPreview = () => {
+        importPreviewPassed = false;
+        parsedImportRows = [];
+        parsedImportRowNumbers = [];
+        const startButton = document.getElementById('btnStartDataImport');
+        if (startButton) startButton.disabled = true;
+        const status = document.getElementById('importStatus');
+        if (status) status.textContent = 'تغيّرت إعدادات الاستيراد؛ أعد المعاينة قبل البدء.';
+    };
+    ['importEntity', 'importBranchId', 'importWarehouseId', 'importBatchSize', 'importCsvFile', 'importAffectStock']
+        .forEach(id => document.getElementById(id)?.addEventListener('change', invalidateImportPreview));
     await restoreSession();
 });

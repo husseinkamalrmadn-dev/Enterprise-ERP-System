@@ -617,6 +617,27 @@ namespace EnterpriseERP.API.Data
         public string? CommercialRegister { get; set; } = "CR-1049283";
     }
 
+    public class RolePermission
+    {
+        [Key]
+        public int RolePermissionID { get; set; }
+
+        [Required, MaxLength(30)]
+        public string Role { get; set; } = string.Empty;
+
+        [Required, MaxLength(40)]
+        public string Module { get; set; } = string.Empty;
+
+        [Required, MaxLength(20)]
+        public string Action { get; set; } = string.Empty;
+
+        public bool IsAllowed { get; set; }
+        public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+        [MaxLength(100)]
+        public string UpdatedBy { get; set; } = "System";
+    }
+
     public class AppDbContext : DbContext
     {
         public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
@@ -655,6 +676,7 @@ namespace EnterpriseERP.API.Data
         // Audit Logs & Settings
         public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
         public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
+        public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -672,6 +694,10 @@ namespace EnterpriseERP.API.Data
                 .HasIndex(u => u.Email)
                 .IsUnique()
                 .HasFilter("[Email] IS NOT NULL");
+
+            modelBuilder.Entity<RolePermission>()
+                .HasIndex(permission => new { permission.Role, permission.Module, permission.Action })
+                .IsUnique();
 
             // Branches
             modelBuilder.Entity<Branch>()

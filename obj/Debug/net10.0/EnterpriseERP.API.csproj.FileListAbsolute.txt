@@ -183,5 +183,5 @@ C:\Users\ITC\EnterpriseERP.API\bin\Debug\net10.0\publish\railway.json
 C:\Users\ITC\EnterpriseERP.API\bin\Debug\net10.0\publish\vercel.json
 C:\Users\ITC\EnterpriseERP.API\bin\Debug\net10.0\publish\wwwroot\vercel.json
 C:\Users\ITC\EnterpriseERP.API\obj\Debug\net10.0\compressed\6b042v3u7x-{0}-1is8mo1i0x-1is8mo1i0x.gz
-C:\Users\ITC\EnterpriseERP.API\obj\Debug\net10.0\compressed\afblgiy20u-{0}-5yqlshteah-5yqlshteah.gz
-C:\Users\ITC\EnterpriseERP.API\obj\Debug\net10.0\compressed\kk7xk92nyy-{0}-o6l7qeocz5-o6l7qeocz5.gz
+C:\Users\ITC\EnterpriseERP.API\obj\Debug\net10.0\compressed\afblgiy20u-{0}-wpjgefd43x-wpjgefd43x.gz
+C:\Users\ITC\EnterpriseERP.API\obj\Debug\net10.0\compressed\kk7xk92nyy-{0}-uvmgyofg0z-uvmgyofg0z.gz

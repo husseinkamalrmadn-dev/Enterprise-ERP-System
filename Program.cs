@@ -18,11 +18,14 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 builder.Services.AddScoped<IAccountingService, AccountingService>();
 builder.Services.AddScoped<BranchAccessService>();
 builder.Services.AddScoped<PricingMatrixService>();
+builder.Services.AddScoped<RolePermissionService>();
+builder.Services.AddScoped<RolePermissionAuthorizationFilter>();
 builder.Services.AddSingleton<AuthTokenService>();
 builder.Services.AddScoped<IPasswordHasher<AppUser>, PasswordHasher<AppUser>>();
 
 // 2. Add Controllers with JSON serialization resilience
 builder.Services.AddControllers()
+    .AddMvcOptions(options => options.Filters.AddService<RolePermissionAuthorizationFilter>())
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
@@ -38,7 +41,8 @@ builder.Services.AddCors(options =>
     {
         policy.AllowAnyOrigin()
               .AllowAnyMethod()
-              .AllowAnyHeader();
+              .AllowAnyHeader()
+              .WithExposedHeaders("X-Demo-Branch-ID", "X-Demo-Warehouse-ID");
     });
 });
 

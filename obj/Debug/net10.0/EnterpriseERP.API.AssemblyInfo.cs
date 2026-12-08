@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("EnterpriseERP.API")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+479ad386e061cf647c172039a5cc52a2d0fbe162")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+9627cea575a03dfaa412666767d7827f6fade6ac")]
 [assembly: System.Reflection.AssemblyProductAttribute("EnterpriseERP.API")]
 [assembly: System.Reflection.AssemblyTitleAttribute("EnterpriseERP.API")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
