@@ -15,6 +15,7 @@ namespace EnterpriseERP.API.Services
         public const string Sales = "Sales";
         public const string Warehouse = "Warehouse";
         public const string User = "User";
+        public const string PlatformSuperAdmin = "PlatformSuperAdmin";
 
         public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -23,6 +24,9 @@ namespace EnterpriseERP.API.Services
 
         public static string Normalize(string? role)
         {
+            if (string.Equals(role?.Trim(), PlatformSuperAdmin, StringComparison.OrdinalIgnoreCase))
+                return PlatformSuperAdmin;
+
             if (!string.IsNullOrWhiteSpace(role))
             {
                 foreach (var r in All)
@@ -51,6 +55,9 @@ namespace EnterpriseERP.API.Services
             {
                 return User;
             }
+
+            if (httpContext.User.IsInRole(PlatformSuperAdmin))
+                return PlatformSuperAdmin;
 
             foreach (var role in All)
             {
@@ -158,6 +165,7 @@ namespace EnterpriseERP.API.Services
                 Sub = user.Username,
                 FullName = user.FullName,
                 Role = ErpRoles.Normalize(user.Role),
+                TenantId = user.TenantId,
                 Exp = new DateTimeOffset(expiresAt).ToUnixTimeSeconds()
             };
 
@@ -199,7 +207,8 @@ namespace EnterpriseERP.API.Services
                     new(ClaimTypes.NameIdentifier, payload.Uid.ToString()),
                     new(ClaimTypes.Name, payload.Sub),
                     new("fullName", payload.FullName),
-                    new(ClaimTypes.Role, ErpRoles.Normalize(payload.Role))
+                    new(ClaimTypes.Role, ErpRoles.Normalize(payload.Role)),
+                    new("tenant_id", payload.TenantId.ToString())
                 };
 
                 var identity = new ClaimsIdentity(claims, "Bearer");
@@ -238,6 +247,7 @@ namespace EnterpriseERP.API.Services
             public string Sub { get; set; } = string.Empty;
             public string FullName { get; set; } = string.Empty;
             public string Role { get; set; } = string.Empty;
+            public int TenantId { get; set; }
             public long Exp { get; set; }
         }
     }
@@ -278,14 +288,17 @@ namespace EnterpriseERP.API.Services
                 context.HttpContext.Request.Method,
                 actionName);
             var defaultAllowed = _allowedRoles.Count == 0 || _allowedRoles.Contains(role);
-            var allowed = !ErpRoles.All.Contains(role) ? false : defaultAllowed;
+            var platformSuperAdmin = role == ErpRoles.PlatformSuperAdmin;
+            var allowed = platformSuperAdmin
+                ? _allowedRoles.Contains(ErpRoles.PlatformSuperAdmin) && module == null
+                : ErpRoles.All.Contains(role) && defaultAllowed;
             var adminOnly = _allowedRoles.Count == 1 && _allowedRoles.Contains(ErpRoles.Admin);
 
             if (adminOnly)
             {
                 allowed = role == ErpRoles.Admin;
             }
-            else if (module != null && role != ErpRoles.Admin)
+            else if (module != null && role != ErpRoles.Admin && !platformSuperAdmin)
             {
                 var permissions = context.HttpContext.RequestServices.GetRequiredService<RolePermissionService>();
                 allowed = await permissions.IsAllowedAsync(

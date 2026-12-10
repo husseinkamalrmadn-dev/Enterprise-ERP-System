@@ -67,16 +67,21 @@ namespace EnterpriseERP.API.Migrations
                     b.Property<int?>("ParentAccountId")
                         .HasColumnType("int");
 
-                    b.HasKey("AccountID");
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
 
-                    b.HasIndex("AccountCode")
-                        .IsUnique();
+                    b.HasKey("AccountID");
 
                     b.HasIndex("AccountType");
 
                     b.HasIndex("IsActive");
 
                     b.HasIndex("ParentAccountId");
+
+                    b.HasIndex("TenantId", "AccountCode")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "CreatedAt");
 
                     b.ToTable("Accounts");
                 });
@@ -114,6 +119,9 @@ namespace EnterpriseERP.API.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Username")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -121,13 +129,15 @@ namespace EnterpriseERP.API.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Email")
+                    b.HasIndex("TenantId", "CreatedAt");
+
+                    b.HasIndex("TenantId", "Email")
                         .IsUnique()
                         .HasFilter("[Email] IS NOT NULL");
 
-                    b.HasIndex("Role");
+                    b.HasIndex("TenantId", "Role");
 
-                    b.HasIndex("Username")
+                    b.HasIndex("TenantId", "Username")
                         .IsUnique();
 
                     b.ToTable("AppUsers");
@@ -141,9 +151,14 @@ namespace EnterpriseERP.API.Migrations
                     b.Property<int>("BranchID")
                         .HasColumnType("int");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.HasKey("AppUserId", "BranchID");
 
                     b.HasIndex("BranchID");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("AppUserBranches");
                 });
@@ -180,6 +195,9 @@ namespace EnterpriseERP.API.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("Timestamp")
                         .HasColumnType("datetime2");
 
@@ -188,6 +206,8 @@ namespace EnterpriseERP.API.Migrations
                     b.HasIndex("Action");
 
                     b.HasIndex("EntityName");
+
+                    b.HasIndex("TenantId");
 
                     b.HasIndex("Timestamp");
 
@@ -231,10 +251,15 @@ namespace EnterpriseERP.API.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.HasKey("BranchID");
 
-                    b.HasIndex("Code")
+                    b.HasIndex("TenantId", "Code")
                         .IsUnique();
+
+                    b.HasIndex("TenantId", "CreatedAt");
 
                     b.ToTable("Branches");
                 });
@@ -263,10 +288,15 @@ namespace EnterpriseERP.API.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.HasKey("CostCenterID");
 
-                    b.HasIndex("Code")
+                    b.HasIndex("TenantId", "Code")
                         .IsUnique();
+
+                    b.HasIndex("TenantId", "CreatedAt");
 
                     b.ToTable("CostCenters");
                 });
@@ -308,9 +338,14 @@ namespace EnterpriseERP.API.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.HasKey("CustomerID");
 
                     b.HasIndex("CustomerTier");
+
+                    b.HasIndex("TenantId", "CreatedAt");
 
                     b.ToTable("Customers");
                 });
@@ -351,9 +386,118 @@ namespace EnterpriseERP.API.Migrations
                     b.Property<string>("Phone")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.HasKey("EmployeeID");
 
+                    b.HasIndex("TenantId");
+
                     b.ToTable("Employees");
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.ImportJob", b =>
+                {
+                    b.Property<Guid>("ImportJobId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("AffectStock")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("BatchSize")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BranchID")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CreatedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Entity")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<int>("FailedRows")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ImportedRows")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ProcessedRows")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RequestJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TotalRows")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("WarehouseID")
+                        .HasColumnType("int");
+
+                    b.HasKey("ImportJobId");
+
+                    b.HasIndex("TenantId", "CreatedAt");
+
+                    b.HasIndex("TenantId", "Status");
+
+                    b.ToTable("ImportJobs");
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.ImportJobRowResult", b =>
+                {
+                    b.Property<Guid>("ImportJobRowResultId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("ImportJobId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<int>("RowNumber")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
+                    b.HasKey("ImportJobRowResultId");
+
+                    b.HasIndex("ImportJobId");
+
+                    b.HasIndex("TenantId", "CreatedAt");
+
+                    b.HasIndex("TenantId", "ImportJobId", "RowNumber")
+                        .IsUnique();
+
+                    b.ToTable("ImportJobRowResults");
                 });
 
             modelBuilder.Entity("EnterpriseERP.API.Data.Invoice", b =>
@@ -471,6 +615,9 @@ namespace EnterpriseERP.API.Migrations
                         .HasPrecision(5, 2)
                         .HasColumnType("decimal(5,2)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.Property<decimal>("TotalDiscount")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
@@ -492,9 +639,6 @@ namespace EnterpriseERP.API.Migrations
 
                     b.HasIndex("DocumentType");
 
-                    b.HasIndex("InvoiceNumber")
-                        .IsUnique();
-
                     b.HasIndex("IssueDate");
 
                     b.HasIndex("RelatedInvoiceID");
@@ -504,6 +648,13 @@ namespace EnterpriseERP.API.Migrations
                     b.HasIndex("Status");
 
                     b.HasIndex("WarehouseID");
+
+                    b.HasIndex("TenantId", "CreatedAt");
+
+                    b.HasIndex("TenantId", "InvoiceNumber")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "Status");
 
                     b.ToTable("Invoices");
                 });
@@ -567,6 +718,9 @@ namespace EnterpriseERP.API.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.Property<decimal>("UnitCostAtSale")
                         .HasPrecision(18, 3)
                         .HasColumnType("decimal(18,3)");
@@ -580,6 +734,8 @@ namespace EnterpriseERP.API.Migrations
                     b.HasIndex("InvoiceID");
 
                     b.HasIndex("ProductID");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("InvoiceItems");
                 });
@@ -631,6 +787,9 @@ namespace EnterpriseERP.API.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("TransactionDate")
                         .HasColumnType("datetime2");
 
@@ -643,10 +802,6 @@ namespace EnterpriseERP.API.Migrations
 
                     b.HasIndex("BranchID");
 
-                    b.HasIndex("EntryNumber")
-                        .IsUnique()
-                        .HasFilter("[EntryNumber] IS NOT NULL");
-
                     b.HasIndex("IsPosted");
 
                     b.HasIndex("Status");
@@ -654,6 +809,12 @@ namespace EnterpriseERP.API.Migrations
                     b.HasIndex("TransactionDate");
 
                     b.HasIndex("SourceDocument", "SourceDocumentID");
+
+                    b.HasIndex("TenantId", "EntryNumber")
+                        .IsUnique()
+                        .HasFilter("[EntryNumber] IS NOT NULL");
+
+                    b.HasIndex("TenantId", "Status");
 
                     b.ToTable("JournalEntries");
                 });
@@ -687,6 +848,9 @@ namespace EnterpriseERP.API.Migrations
                     b.Property<int>("JournalEntryID")
                         .HasColumnType("int");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.HasKey("LineID");
 
                     b.HasIndex("AccountID");
@@ -694,6 +858,8 @@ namespace EnterpriseERP.API.Migrations
                     b.HasIndex("CostCenterID");
 
                     b.HasIndex("JournalEntryID");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("JournalEntryLines");
                 });
@@ -729,9 +895,14 @@ namespace EnterpriseERP.API.Migrations
 
                     b.Property<string>("Status")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
 
                     b.HasKey("PayrollID");
+
+                    b.HasIndex("TenantId", "Status");
 
                     b.ToTable("Payroll");
                 });
@@ -771,13 +942,16 @@ namespace EnterpriseERP.API.Migrations
 
                     b.Property<string>("SKU")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("nvarchar(450)");
 
                     b.Property<decimal?>("SpecialPrice")
                         .HasPrecision(18, 3)
                         .HasColumnType("decimal(18,3)");
 
                     b.Property<int>("StockQuantity")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TenantId")
                         .HasColumnType("int");
 
                     b.Property<decimal>("UnitPrice")
@@ -789,6 +963,9 @@ namespace EnterpriseERP.API.Migrations
                         .HasColumnType("decimal(18,3)");
 
                     b.HasKey("ProductID");
+
+                    b.HasIndex("TenantId", "SKU")
+                        .IsUnique();
 
                     b.ToTable("Products");
                 });
@@ -831,6 +1008,9 @@ namespace EnterpriseERP.API.Migrations
                     b.Property<int>("ProductID")
                         .HasColumnType("int");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.Property<decimal>("UnitPrice")
                         .HasPrecision(18, 3)
                         .HasColumnType("decimal(18,3)");
@@ -848,19 +1028,23 @@ namespace EnterpriseERP.API.Migrations
 
                     b.HasIndex("CustomerID");
 
-                    b.HasIndex("ProductID", "PriceTier")
+                    b.HasIndex("ProductID");
+
+                    b.HasIndex("TenantId", "CreatedAt");
+
+                    b.HasIndex("TenantId", "ProductID", "PriceTier")
                         .IsUnique()
                         .HasFilter("[CustomerID] IS NULL AND [BranchID] IS NULL");
 
-                    b.HasIndex("ProductID", "BranchID", "PriceTier")
+                    b.HasIndex("TenantId", "ProductID", "BranchID", "PriceTier")
                         .IsUnique()
                         .HasFilter("[CustomerID] IS NULL AND [BranchID] IS NOT NULL");
 
-                    b.HasIndex("ProductID", "CustomerID", "PriceTier")
+                    b.HasIndex("TenantId", "ProductID", "CustomerID", "PriceTier")
                         .IsUnique()
                         .HasFilter("[CustomerID] IS NOT NULL AND [BranchID] IS NULL");
 
-                    b.HasIndex("ProductID", "CustomerID", "BranchID", "PriceTier")
+                    b.HasIndex("TenantId", "ProductID", "CustomerID", "BranchID", "PriceTier")
                         .IsUnique()
                         .HasFilter("[CustomerID] IS NOT NULL AND [BranchID] IS NOT NULL");
 
@@ -886,12 +1070,15 @@ namespace EnterpriseERP.API.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.Property<int>("WarehouseID")
                         .HasColumnType("int");
 
                     b.HasKey("StockID");
 
-                    b.HasIndex("ProductID", "WarehouseID")
+                    b.HasIndex("TenantId", "ProductID", "WarehouseID")
                         .IsUnique();
 
                     b.ToTable("ProductStock");
@@ -926,9 +1113,12 @@ namespace EnterpriseERP.API.Migrations
 
                     b.Property<string>("Status")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("nvarchar(450)");
 
                     b.Property<int>("SupplierID")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TenantId")
                         .HasColumnType("int");
 
                     b.Property<decimal>("TotalAmount")
@@ -947,6 +1137,8 @@ namespace EnterpriseERP.API.Migrations
                     b.HasIndex("BranchID");
 
                     b.HasIndex("WarehouseID");
+
+                    b.HasIndex("TenantId", "Status");
 
                     b.ToTable("PurchaseOrders");
                 });
@@ -968,11 +1160,16 @@ namespace EnterpriseERP.API.Migrations
                     b.Property<int>("Quantity")
                         .HasColumnType("int");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.Property<decimal>("UnitPrice")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
                     b.HasKey("PurchaseOrderItemID");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("PurchaseOrderItems");
                 });
@@ -1003,6 +1200,9 @@ namespace EnterpriseERP.API.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("datetime2");
 
@@ -1013,7 +1213,7 @@ namespace EnterpriseERP.API.Migrations
 
                     b.HasKey("RolePermissionID");
 
-                    b.HasIndex("Role", "Module", "Action")
+                    b.HasIndex("TenantId", "Role", "Module", "Action")
                         .IsUnique();
 
                     b.ToTable("RolePermissions");
@@ -1058,7 +1258,7 @@ namespace EnterpriseERP.API.Migrations
 
                     b.Property<string>("Status")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("nvarchar(450)");
 
                     b.Property<decimal>("TaxAmount")
                         .HasPrecision(18, 3)
@@ -1067,6 +1267,9 @@ namespace EnterpriseERP.API.Migrations
                     b.Property<decimal>("TaxRate")
                         .HasPrecision(5, 2)
                         .HasColumnType("decimal(5,2)");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
 
                     b.Property<decimal>("TotalAmount")
                         .HasPrecision(18, 2)
@@ -1077,6 +1280,8 @@ namespace EnterpriseERP.API.Migrations
                     b.HasIndex("BranchID");
 
                     b.HasIndex("SalesmanId");
+
+                    b.HasIndex("TenantId", "Status");
 
                     b.ToTable("SalesOrders");
                 });
@@ -1112,6 +1317,9 @@ namespace EnterpriseERP.API.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.Property<decimal>("UnitCostAtSale")
                         .HasPrecision(18, 3)
                         .HasColumnType("decimal(18,3)");
@@ -1121,6 +1329,8 @@ namespace EnterpriseERP.API.Migrations
                         .HasColumnType("decimal(18,2)");
 
                     b.HasKey("OrderItemID");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("SalesOrderItems");
                 });
@@ -1167,6 +1377,9 @@ namespace EnterpriseERP.API.Migrations
                     b.Property<int?>("SourceWarehouseID")
                         .HasColumnType("int");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.HasKey("StockMovementID");
 
                     b.HasIndex("CreatedAt");
@@ -1177,7 +1390,103 @@ namespace EnterpriseERP.API.Migrations
 
                     b.HasIndex("SourceWarehouseID");
 
+                    b.HasIndex("TenantId", "CreatedAt");
+
                     b.ToTable("StockMovements");
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.SubscriptionPlan", b =>
+                {
+                    b.Property<int>("SubscriptionPlanId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("SubscriptionPlanId"));
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<bool>("IncludesAdvancedAnalytics")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IncludesAuditLogs")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IncludesForecasting")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("MaxBranches")
+                        .HasColumnType("int");
+
+                    b.Property<int>("MaxImportRows")
+                        .HasColumnType("int");
+
+                    b.Property<int>("MaxUsers")
+                        .HasColumnType("int");
+
+                    b.Property<int>("MaxWarehouses")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("SubscriptionPlanId");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.ToTable("SubscriptionPlans");
+
+                    b.HasData(
+                        new
+                        {
+                            SubscriptionPlanId = 1,
+                            Code = "FREE",
+                            IncludesAdvancedAnalytics = false,
+                            IncludesAuditLogs = true,
+                            IncludesForecasting = false,
+                            IsActive = true,
+                            MaxBranches = 1,
+                            MaxImportRows = 1000,
+                            MaxUsers = 5,
+                            MaxWarehouses = 2,
+                            Name = "Free Trial"
+                        },
+                        new
+                        {
+                            SubscriptionPlanId = 2,
+                            Code = "PRO",
+                            IncludesAdvancedAnalytics = true,
+                            IncludesAuditLogs = true,
+                            IncludesForecasting = true,
+                            IsActive = true,
+                            MaxBranches = 10,
+                            MaxImportRows = 10000,
+                            MaxUsers = 25,
+                            MaxWarehouses = 50,
+                            Name = "Pro"
+                        },
+                        new
+                        {
+                            SubscriptionPlanId = 3,
+                            Code = "ENTERPRISE",
+                            IncludesAdvancedAnalytics = true,
+                            IncludesAuditLogs = true,
+                            IncludesForecasting = true,
+                            IsActive = true,
+                            MaxBranches = 2147483647,
+                            MaxImportRows = 500000,
+                            MaxUsers = 2147483647,
+                            MaxWarehouses = 2147483647,
+                            Name = "Enterprise"
+                        });
                 });
 
             modelBuilder.Entity("EnterpriseERP.API.Data.Supplier", b =>
@@ -1207,7 +1516,12 @@ namespace EnterpriseERP.API.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.HasKey("SupplierID");
+
+                    b.HasIndex("TenantId", "CreatedAt");
 
                     b.ToTable("Suppliers");
                 });
@@ -1245,9 +1559,96 @@ namespace EnterpriseERP.API.Migrations
                     b.Property<string>("TaxNumber")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.HasKey("SettingID");
 
+                    b.HasIndex("TenantId");
+
                     b.ToTable("SystemSettings");
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.Tenant", b =>
+                {
+                    b.Property<int>("TenantId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("TenantId"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CurrencyCode")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<int>("SubscriptionPlanId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("TrialEndsAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("TenantId");
+
+                    b.HasIndex("Slug")
+                        .IsUnique();
+
+                    b.HasIndex("SubscriptionPlanId");
+
+                    b.ToTable("Tenants");
+
+                    b.HasData(
+                        new
+                        {
+                            TenantId = 1,
+                            CreatedAt = new DateTime(2026, 12, 10, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CurrencyCode = "KWD",
+                            Name = "New Trina Company",
+                            Slug = "new-trina",
+                            Status = "Active",
+                            SubscriptionPlanId = 2
+                        },
+                        new
+                        {
+                            TenantId = 2,
+                            CreatedAt = new DateTime(2026, 12, 10, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CurrencyCode = "KWD",
+                            Name = "New Trina SaaS Platform",
+                            Slug = "platform",
+                            Status = "Active",
+                            SubscriptionPlanId = 3
+                        },
+                        new
+                        {
+                            TenantId = 3,
+                            CreatedAt = new DateTime(2026, 12, 10, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CurrencyCode = "KWD",
+                            Name = "New Trina SaaS Demo",
+                            Slug = "trina-demo",
+                            Status = "Trial",
+                            SubscriptionPlanId = 2
+                        });
                 });
 
             modelBuilder.Entity("EnterpriseERP.API.Data.Warehouse", b =>
@@ -1264,6 +1665,9 @@ namespace EnterpriseERP.API.Migrations
                     b.Property<string>("Location")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
                     b.Property<string>("WarehouseName")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -1271,6 +1675,8 @@ namespace EnterpriseERP.API.Migrations
                     b.HasKey("WarehouseID");
 
                     b.HasIndex("BranchID");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("Warehouses");
                 });
@@ -1282,7 +1688,22 @@ namespace EnterpriseERP.API.Migrations
                         .HasForeignKey("ParentAccountId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.Navigation("ParentAccount");
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.AppUser", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("EnterpriseERP.API.Data.AppUserBranch", b =>
@@ -1299,9 +1720,86 @@ namespace EnterpriseERP.API.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.Navigation("AppUser");
 
                     b.Navigation("Branch");
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.AuditLog", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.Branch", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.CostCenter", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.Customer", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.Employee", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.ImportJob", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.ImportJobRowResult", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.ImportJob", "ImportJob")
+                        .WithMany()
+                        .HasForeignKey("ImportJobId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ImportJob");
                 });
 
             modelBuilder.Entity("EnterpriseERP.API.Data.Invoice", b =>
@@ -1331,6 +1829,12 @@ namespace EnterpriseERP.API.Migrations
                         .WithMany()
                         .HasForeignKey("SalesmanId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
 
                     b.HasOne("EnterpriseERP.API.Data.Warehouse", "Warehouse")
                         .WithMany()
@@ -1365,6 +1869,12 @@ namespace EnterpriseERP.API.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.Navigation("Invoice");
 
                     b.Navigation("Product");
@@ -1376,6 +1886,12 @@ namespace EnterpriseERP.API.Migrations
                         .WithMany()
                         .HasForeignKey("BranchID")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
 
                     b.Navigation("Branch");
                 });
@@ -1399,11 +1915,35 @@ namespace EnterpriseERP.API.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.Navigation("Account");
 
                     b.Navigation("CostCenter");
 
                     b.Navigation("JournalEntry");
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.Payroll", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.Product", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("EnterpriseERP.API.Data.ProductPrice", b =>
@@ -1423,6 +1963,21 @@ namespace EnterpriseERP.API.Migrations
                         .HasForeignKey("ProductID")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.ProductStock", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("EnterpriseERP.API.Data.PurchaseOrder", b =>
@@ -1432,10 +1987,34 @@ namespace EnterpriseERP.API.Migrations
                         .HasForeignKey("BranchID")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("EnterpriseERP.API.Data.Warehouse", null)
                         .WithMany()
                         .HasForeignKey("WarehouseID")
                         .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.PurchaseOrderItem", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.RolePermission", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("EnterpriseERP.API.Data.SalesOrder", b =>
@@ -1450,9 +2029,24 @@ namespace EnterpriseERP.API.Migrations
                         .HasForeignKey("SalesmanId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.Navigation("Branch");
 
                     b.Navigation("Salesman");
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.SalesOrderItem", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("EnterpriseERP.API.Data.StockMovement", b =>
@@ -1472,6 +2066,41 @@ namespace EnterpriseERP.API.Migrations
                         .WithMany()
                         .HasForeignKey("SourceWarehouseID")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.Supplier", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.SystemSetting", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnterpriseERP.API.Data.Tenant", b =>
+                {
+                    b.HasOne("EnterpriseERP.API.Data.SubscriptionPlan", "SubscriptionPlan")
+                        .WithMany()
+                        .HasForeignKey("SubscriptionPlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("SubscriptionPlan");
                 });
 
             modelBuilder.Entity("EnterpriseERP.API.Data.Warehouse", b =>
@@ -1480,6 +2109,12 @@ namespace EnterpriseERP.API.Migrations
                         .WithMany()
                         .HasForeignKey("BranchID")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("EnterpriseERP.API.Data.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
 
                     b.Navigation("Branch");
                 });

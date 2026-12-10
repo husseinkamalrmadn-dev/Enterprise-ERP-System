@@ -356,7 +356,7 @@ namespace EnterpriseERP.API.Data
 
             var seedUsers = new[]
             {
-                (Username: "admin", Email: "admin@newtrina.com", Password: "Admin@123", FullName: "مدير النظام - New Trina Company", Role: "Admin"),
+                (Username: "admin", Email: context.TenantScopeId == 3 ? "demo@trina-saas.com" : "admin@newtrina.com", Password: "Admin@123", FullName: context.TenantScopeId == 3 ? "Demo Workspace Administrator" : "مدير النظام - New Trina Company", Role: "Admin"),
                 (Username: "accountant", Email: "accountant@newtrina.com", Password: "Accountant@123", FullName: "كريم سامي - المحاسب المالي", Role: "Accountant"),
                 (Username: "sales", Email: "sales@newtrina.com", Password: "Sales@123", FullName: "محمود عادل - مسؤول المبيعات", Role: "Sales"),
                 (Username: "warehouse", Email: "warehouse@newtrina.com", Password: "Warehouse@123", FullName: "عمر هاني - أمين المستودع", Role: "Warehouse"),

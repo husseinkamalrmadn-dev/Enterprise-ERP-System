@@ -15,17 +15,20 @@ namespace EnterpriseERP.API.Controllers
         private readonly IPasswordHasher<AppUser> _passwordHasher;
         private readonly AuthTokenService _tokenService;
         private readonly ILogger<AuthController> _logger;
+        private readonly ITenantContext _tenantContext;
 
         public AuthController(
             AppDbContext context,
             IPasswordHasher<AppUser> passwordHasher,
             AuthTokenService tokenService,
-            ILogger<AuthController> logger)
+            ILogger<AuthController> logger,
+            ITenantContext tenantContext)
         {
             _context = context;
             _passwordHasher = passwordHasher;
             _tokenService = tokenService;
             _logger = logger;
+            _tenantContext = tenantContext;
         }
 
         // POST: api/auth/login
@@ -39,15 +42,40 @@ namespace EnterpriseERP.API.Controllers
             }
 
             var normalizedLogin = request.Username.Trim().ToLowerInvariant();
-            var user = await _context.AppUsers
-                .FirstOrDefaultAsync(u =>
+            int? requestedTenantId = null;
+            if (!string.IsNullOrWhiteSpace(request.TenantSlug))
+            {
+                var tenantSlug = request.TenantSlug.Trim().ToLowerInvariant();
+                requestedTenantId = await _context.Tenants
+                    .AsNoTracking()
+                    .Where(tenant => tenant.Slug.ToLower() == tenantSlug &&
+                                     tenant.Status != "Suspended" &&
+                                     tenant.Status != "Disabled")
+                    .Select(tenant => (int?)tenant.TenantId)
+                    .FirstOrDefaultAsync();
+                if (!requestedTenantId.HasValue)
+                    return Unauthorized(new { message = "Workspace not found or inactive." });
+            }
+
+            var userQuery = _context.AppUsers
+                .IgnoreQueryFilters()
+                .Where(u =>
                     u.Username.ToLower() == normalizedLogin ||
                     (u.Email != null && u.Email.ToLower() == normalizedLogin));
+            if (requestedTenantId.HasValue)
+                userQuery = userQuery.Where(user => user.TenantId == requestedTenantId.Value);
+
+            var matchingUsers = await userQuery.Take(2).ToListAsync();
+            if (matchingUsers.Count > 1)
+                return BadRequest(new { code = "WORKSPACE_REQUIRED", message = "Enter your workspace slug to sign in." });
+            var user = matchingUsers.SingleOrDefault();
 
             if (user == null)
             {
                 return Unauthorized(new { message = "بيانات الدخول غير صحيحة." });
             }
+
+            _tenantContext.SetTenantId(user.TenantId);
 
             if (!user.IsActive)
             {
@@ -79,6 +107,10 @@ namespace EnterpriseERP.API.Controllers
             }
 
             var (token, expiresAt) = _tokenService.CreateToken(user);
+            var tenant = await _context.Tenants
+                .AsNoTracking()
+                .Include(item => item.SubscriptionPlan)
+                .FirstOrDefaultAsync(item => item.TenantId == user.TenantId);
 
             await AuditHelper.LogAsync(
                 _context,
@@ -94,6 +126,15 @@ namespace EnterpriseERP.API.Controllers
                 token,
                 expiresAt,
                 role = user.Role,
+                tenant = tenant == null ? null : new
+                {
+                    id = tenant.TenantId,
+                    name = tenant.Name,
+                    slug = tenant.Slug,
+                    currencyCode = tenant.CurrencyCode,
+                    status = tenant.Status,
+                    plan = tenant.SubscriptionPlan == null ? null : tenant.SubscriptionPlan.Name
+                },
                 user = new
                 {
                     id = user.Id,
@@ -109,7 +150,7 @@ namespace EnterpriseERP.API.Controllers
 
         // GET: api/auth/me
         [HttpGet("me")]
-        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Sales, ErpRoles.Warehouse, ErpRoles.User)]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Sales, ErpRoles.Warehouse, ErpRoles.User, ErpRoles.PlatformSuperAdmin)]
         public async Task<IActionResult> GetCurrentProfile()
         {
             var userId = ErpRoles.ResolveUserId(HttpContext);
@@ -136,7 +177,19 @@ namespace EnterpriseERP.API.Controllers
                     role = user.Role,
                     isActive = user.IsActive,
                     createdAt = user.CreatedAt
-                }
+                },
+                tenant = await _context.Tenants.AsNoTracking()
+                    .Where(tenant => tenant.TenantId == user.TenantId)
+                    .Select(tenant => new
+                    {
+                        id = tenant.TenantId,
+                        name = tenant.Name,
+                        slug = tenant.Slug,
+                        currencyCode = tenant.CurrencyCode,
+                        status = tenant.Status,
+                        plan = tenant.SubscriptionPlan == null ? null : tenant.SubscriptionPlan.Name
+                    })
+                    .FirstOrDefaultAsync()
             });
         }
 
@@ -166,5 +219,6 @@ namespace EnterpriseERP.API.Controllers
     {
         public string Username { get; set; } = string.Empty;
         public string Password { get; set; } = string.Empty;
+        public string? TenantSlug { get; set; }
     }
 }

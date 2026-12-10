@@ -23,17 +23,14 @@ namespace EnterpriseERP.API.Controllers
             var setting = await _context.SystemSettings.FirstOrDefaultAsync();
             if (setting == null)
             {
-                // Seed default settings if none exist
+                var tenant = _context.TenantScopeId.HasValue
+                    ? await _context.Tenants.AsNoTracking()
+                        .FirstOrDefaultAsync(item => item.TenantId == _context.TenantScopeId.Value)
+                    : null;
                 setting = new SystemSetting
                 {
-                    CompanyName = "New Trina Company | شركة نيو ترينا",
-                    CompanyLogoUrl = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=150&auto=format&fit=crop&q=80",
-                    TaxNumber = "310458923100003",
-                    CurrencySymbol = "د.ك",
-                    Phone = "+965 2200 1234",
-                    Email = "info@newtrina.com",
-                    Address = "مدينة الكويت، دولة الكويت",
-                    CommercialRegister = "CR-1049283"
+                    CompanyName = tenant?.Name ?? "Workspace",
+                    CurrencySymbol = CurrencySymbolFor(tenant?.CurrencyCode ?? "KWD")
                 };
                 _context.SystemSettings.Add(setting);
                 await _context.SaveChangesAsync();
@@ -69,6 +66,18 @@ namespace EnterpriseERP.API.Controllers
             setting.Address = update.Address;
             setting.CommercialRegister = update.CommercialRegister;
 
+            if (_context.TenantScopeId.HasValue)
+            {
+                var tenant = await _context.Tenants.FirstOrDefaultAsync(
+                    item => item.TenantId == _context.TenantScopeId.Value);
+                if (tenant != null)
+                {
+                    tenant.Name = setting.CompanyName;
+                    tenant.CurrencyCode = CurrencyCodeFor(setting.CurrencySymbol);
+                    tenant.UpdatedAt = DateTime.UtcNow;
+                }
+            }
+
             await _context.SaveChangesAsync();
 
             await AuditHelper.LogAsync(
@@ -81,5 +90,26 @@ namespace EnterpriseERP.API.Controllers
 
             return Ok(setting);
         }
+
+        private static string CurrencySymbolFor(string code) => code.Trim().ToUpperInvariant() switch
+        {
+            "KWD" => "د.ك",
+            "SAR" => "ر.س",
+            "EGP" => "ج.م",
+            "USD" => "USD",
+            "EUR" => "EUR",
+            _ => code.Trim().ToUpperInvariant()
+        };
+
+        private static string CurrencyCodeFor(string? symbol) => symbol?.Trim().ToUpperInvariant() switch
+        {
+            "د.ك" => "KWD",
+            "ر.س" => "SAR",
+            "ج.م" => "EGP",
+            "USD" => "USD",
+            "EUR" => "EUR",
+            { Length: 3 } code when code.All(char.IsAsciiLetter) => code,
+            _ => "KWD"
+        };
     }
 }

@@ -19,8 +19,123 @@ namespace EnterpriseERP.API.Controllers
         };
 
         private readonly AppDbContext _context;
+        private readonly IImportJobQueue _jobQueue;
+        private readonly ITenantContext _tenantContext;
 
-        public DataImportsController(AppDbContext context) => _context = context;
+        public DataImportsController(AppDbContext context, IImportJobQueue jobQueue, ITenantContext tenantContext)
+        {
+            _context = context;
+            _jobQueue = jobQueue;
+            _tenantContext = tenantContext;
+        }
+
+        [HttpPost("jobs")]
+        [RequestSizeLimit(100_000_000)]
+        public async Task<IActionResult> CreateJob([FromBody] DataImportBatchRequest request, CancellationToken cancellationToken)
+        {
+            var validation = ValidateRequest(request, int.MaxValue, enforceBatchLimit: false);
+            if (validation != null) return validation;
+            if (request.BatchSize < 1 || request.BatchSize > 100)
+                return BadRequest(new { message = "Batch size must be from 1 to 100." });
+            if (!_tenantContext.TenantId.HasValue)
+                return Unauthorized(new { message = "Workspace context is missing." });
+
+            var tenantId = _tenantContext.TenantId.Value;
+            var maxRows = await _context.Tenants.AsNoTracking()
+                .Where(tenant => tenant.TenantId == tenantId)
+                .Select(tenant => tenant.SubscriptionPlan!.MaxImportRows)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (maxRows <= 0 || request.Rows.Count > maxRows)
+                return Conflict(new
+                {
+                    code = "IMPORT_QUOTA_EXCEEDED",
+                    message = $"This workspace plan allows up to {maxRows:N0} rows per import."
+                });
+
+            if (request.BranchID.HasValue)
+            {
+                var branch = await _context.Branches.AsNoTracking()
+                    .AnyAsync(item => item.BranchID == request.BranchID.Value && item.IsActive, cancellationToken);
+                if (!branch) return BadRequest(new { message = "The selected branch does not exist or is inactive." });
+            }
+
+            if (request.WarehouseID.HasValue)
+            {
+                var warehouse = await _context.Warehouses.AsNoTracking()
+                    .FirstOrDefaultAsync(item => item.WarehouseID == request.WarehouseID.Value, cancellationToken);
+                if (warehouse == null) return BadRequest(new { message = "The selected warehouse does not exist." });
+                if (request.BranchID.HasValue && warehouse.BranchID != request.BranchID)
+                    return BadRequest(new { message = "The selected warehouse does not belong to the selected branch." });
+            }
+
+            var userId = ErpRoles.ResolveUserId(HttpContext);
+            if (!userId.HasValue)
+                return Unauthorized(new { message = "The authenticated user could not be resolved." });
+
+            var job = new ImportJob
+            {
+                Entity = request.Entity,
+                Status = "Queued",
+                RequestJson = JsonSerializer.Serialize(request, JsonOptions),
+                TotalRows = request.Rows.Count,
+                BranchID = request.BranchID,
+                WarehouseID = request.WarehouseID,
+                AffectStock = request.AffectStock,
+                BatchSize = request.BatchSize,
+                CreatedByUserId = userId.Value
+            };
+            _context.ImportJobs.Add(job);
+            await _context.SaveChangesAsync(cancellationToken);
+            await _jobQueue.EnqueueAsync(job.ImportJobId, cancellationToken);
+
+            return AcceptedAtAction(nameof(GetJob), new { id = job.ImportJobId }, new
+            {
+                id = job.ImportJobId,
+                job.Status,
+                job.TotalRows,
+                job.ProcessedRows,
+                job.ImportedRows,
+                job.FailedRows,
+                job.CreatedAt
+            });
+        }
+
+        [HttpGet("jobs/{id:guid}")]
+        public async Task<IActionResult> GetJob(
+            Guid id,
+            [FromQuery] int page = 1,
+            [FromQuery] int pageSize = 100,
+            CancellationToken cancellationToken = default)
+        {
+            if (page < 1 || pageSize is < 1 or > 1000)
+                return BadRequest(new { message = "Page must be positive and pageSize must be from 1 to 1000." });
+            var job = await _context.ImportJobs.AsNoTracking()
+                .Where(item => item.ImportJobId == id)
+                .Select(item => new
+                {
+                    item.ImportJobId,
+                    item.Entity,
+                    item.Status,
+                    item.TotalRows,
+                    item.ProcessedRows,
+                    item.ImportedRows,
+                    item.FailedRows,
+                    item.ErrorMessage,
+                    item.CreatedAt,
+                    item.UpdatedAt
+                })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (job == null) return NotFound(new { message = "Import job not found." });
+
+            var failedRows = await _context.ImportJobRowResults.AsNoTracking()
+                .Where(row => row.ImportJobId == id)
+                .OrderBy(row => row.RowNumber)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Select(row => new { row.RowNumber, row.Message })
+                .ToListAsync(cancellationToken);
+            return Ok(new { job, page, pageSize, failedRows });
+        }
 
         [HttpPost("preview")]
         public async Task<IActionResult> Preview([FromBody] DataImportBatchRequest request)
@@ -116,13 +231,16 @@ namespace EnterpriseERP.API.Controllers
             });
         }
 
-        private IActionResult? ValidateRequest(DataImportBatchRequest request)
+        private IActionResult? ValidateRequest(
+            DataImportBatchRequest request,
+            int maxRows = 100,
+            bool enforceBatchLimit = true)
         {
-            if (request.Rows == null || request.Rows.Count == 0 || request.Rows.Count > 100)
-                return BadRequest(new { message = "يجب إرسال من 1 إلى 100 صف في كل دفعة." });
+            if (request.Rows == null || request.Rows.Count == 0 || request.Rows.Count > maxRows)
+                return BadRequest(new { message = $"Rows must contain between 1 and {maxRows:N0} records." });
             if (request.BatchSize < 1 || request.BatchSize > 100)
                 return BadRequest(new { message = "حجم الدفعة يجب أن يكون من 1 إلى 100." });
-            if (request.Rows.Count > request.BatchSize)
+            if (enforceBatchLimit && request.Rows.Count > request.BatchSize)
                 return BadRequest(new { message = "عدد الصفوف يتجاوز حجم الدفعة المحدد." });
             if (!new[] { "Products", "ProductPrices", "StockMovements", "Invoices" }
                     .Contains(request.Entity, StringComparer.OrdinalIgnoreCase))

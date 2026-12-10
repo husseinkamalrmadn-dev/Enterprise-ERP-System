@@ -34,7 +34,8 @@ const ROLE_TITLES = {
     'Accountant': 'Accountant · Finance and reports',
     'Sales': 'Sales · Customers and invoices',
     'Warehouse': 'Warehouse · Inventory and operations',
-    'User': 'Standard user · Limited access'
+    'User': 'Standard user · Limited access',
+    'PlatformSuperAdmin': 'Platform Super Administrator'
 };
 
 const ENGLISH_UI_TEXT = new Map(Object.entries({
@@ -657,6 +658,7 @@ function localizeEnglishUi(root = document) {
 
 let currentUserRole = 'User';
 let currentUser = null;
+let currentTenant = null;
 let sessionToken = null;
 let currentBranchId = Number(localStorage.getItem(BRANCH_STORAGE_KEY) || 0) || null;
 let globalBranches = [];
@@ -687,12 +689,30 @@ function getCurrentUserDisplayName() {
 
 function getCompanyDisplayName(value) {
     const englishName = String(value || '').split(/[|•]/).map(part => part.trim()).find(part => /[A-Za-z]/.test(part));
-    return englishName || 'New Trina Company';
+    return englishName || currentTenant?.name || 'Workspace';
+}
+
+function applyTenantBranding() {
+    const companyName = currentTenant?.name || getCompanyDisplayName(globalSettings.companyName);
+    const company = document.getElementById('topbarCompanyName');
+    const planLabel = document.getElementById('topbarTenantPlan');
+    const planName = document.getElementById('tenantPlanName');
+    const greeting = document.getElementById('dashboardGreeting');
+    const userName = getCurrentUserDisplayName();
+    if (company) company.textContent = companyName;
+    if (planLabel) planLabel.textContent = `${currentTenant?.plan?.name || currentTenant?.plan || 'Workspace'} · ${currentTenant?.currencyCode || 'KWD'}`;
+    if (planName) planName.textContent = currentTenant?.plan?.name || currentTenant?.plan || 'Free Trial';
+    if (greeting) greeting.innerHTML = `<i class="fa-solid fa-gauge-high text-blue-600"></i> Welcome back, ${escapeHtml(userName)}!`;
+    if (currentTenant?.currencyCode) {
+        const currencySymbols = { KWD: 'د.ك', SAR: 'ر.س', EGP: 'ج.م', USD: 'USD', EUR: 'EUR' };
+        globalSettings.currencySymbol = currencySymbols[currentTenant.currencyCode] || currentTenant.currencyCode;
+    }
 }
 
 function applySession(session) {
     sessionToken = session.token;
     currentUser = session.user;
+    currentTenant = session.tenant || currentTenant;
     currentUserRole = session.role || session.user?.role || 'User';
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
     // Remove the legacy spoofable role store; role now comes from the signed token only.
@@ -710,12 +730,14 @@ function applySession(session) {
     if (roleEl) roleEl.textContent = currentUserRole;
     if (badge) badge.textContent = ROLE_TITLES[currentUserRole] || currentUserRole;
 
+    applyTenantBranding();
     applyRolePermissions(currentUserRole);
 }
 
 function clearSession(showLogin = true, message = '') {
     sessionToken = null;
     currentUser = null;
+    currentTenant = null;
     currentUserRole = 'User';
     localStorage.removeItem(SESSION_STORAGE_KEY);
     localStorage.removeItem('ERP_USER_ROLE');
@@ -742,6 +764,7 @@ function showLoginScreen(message = '') {
     }
     const password = document.getElementById('loginPassword');
     if (password) password.value = '';
+    applyTenantBranding();
 }
 
 function applyRolePermissions(role) {
@@ -755,6 +778,16 @@ function applyRolePermissions(role) {
     const canViewMargins = role === 'Admin' || role === 'Accountant';
     document.querySelectorAll('[data-margin-only]').forEach(el => {
         el.style.display = canViewMargins ? '' : 'none';
+    });
+    const isPlatformAdmin = role === 'PlatformSuperAdmin';
+    document.querySelectorAll('[data-permission-module]').forEach(el => {
+        el.classList.toggle('hidden', isPlatformAdmin);
+    });
+    document.getElementById('tenantPlanCard')?.classList.toggle('hidden', isPlatformAdmin);
+    document.getElementById('btnModulesHub')?.classList.toggle('hidden', isPlatformAdmin);
+    document.getElementById('globalBranchContext')?.classList.toggle('hidden', isPlatformAdmin);
+    document.querySelectorAll('#erpWorkspace main > section').forEach(section => {
+        if (section.id !== 'section-platform-tenants') section.classList.toggle('hidden', isPlatformAdmin);
     });
 }
 
@@ -833,7 +866,11 @@ async function handleLoginSubmit(event) {
         const response = await fetch(`${API_URL}/Auth/login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password })
+            body: JSON.stringify({
+                username,
+                password,
+                tenantSlug: document.getElementById('loginTenantSlug')?.value.trim() || null
+            })
         });
 
         const data = await response.json().catch(() => ({}));
@@ -845,10 +882,17 @@ async function handleLoginSubmit(event) {
             token: data.token,
             expiresAt: data.expiresAt,
             role: data.role || data.user?.role || 'User',
+            tenant: data.tenant || null,
             user: data.user || { username, fullName: username, role: data.role || 'User' }
         });
 
         if (passwordInput) passwordInput.value = '';
+        if (currentUserRole === 'PlatformSuperAdmin') {
+            switchSection('platform-tenants');
+            showToast('Signed in to the SaaS platform console.', 'success');
+            return;
+        }
+        await loadTenantProfile();
         showToast(`Welcome, ${getCurrentUserDisplayName()}`, 'success');
         await loadBranches();
         if (!sessionToken) return;
@@ -882,9 +926,201 @@ function fillDemoLogin(username, password) {
     if (errorBox) errorBox.classList.add('hidden');
 }
 
-async function quickLogin(username, password) {
+async function quickLogin(username, password, tenantSlug = '') {
     fillDemoLogin(username, password);
+    const tenantInput = document.getElementById('loginTenantSlug');
+    if (tenantInput) tenantInput.value = tenantSlug;
     await handleLoginSubmit(null);
+}
+
+function toggleTenantSignup(show) {
+    document.getElementById('tenantSignupForm')?.classList.toggle('hidden', !show);
+    if (show) document.getElementById('signupCompanyName')?.focus();
+}
+
+async function registerTenant(event) {
+    event.preventDefault();
+    const button = document.getElementById('btnTenantSignup');
+    if (button) button.disabled = true;
+    try {
+        const response = await fetch(`${API_URL}/saas/register-tenant`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                companyName: document.getElementById('signupCompanyName').value.trim(),
+                workspaceSlug: document.getElementById('signupWorkspaceSlug').value.trim() || null,
+                fullName: document.getElementById('signupFullName').value.trim(),
+                email: document.getElementById('signupEmail').value.trim(),
+                password: document.getElementById('signupPassword').value,
+                currencyCode: document.getElementById('signupCurrency').value
+            })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.message || `Workspace signup failed (HTTP ${response.status}).`);
+        document.getElementById('loginUsername').value = document.getElementById('signupEmail').value.trim();
+        document.getElementById('loginPassword').value = document.getElementById('signupPassword').value;
+        document.getElementById('loginTenantSlug').value = result.slug || '';
+        document.getElementById('signupPassword').value = '';
+        toggleTenantSignup(false);
+        showToast('Workspace created. Signing you in…', 'success');
+        await handleLoginSubmit(null);
+    } catch (error) {
+        const errorBox = document.getElementById('loginErrorBox');
+        const errorText = document.getElementById('loginErrorText');
+        if (errorText) errorText.textContent = error.message || 'Workspace signup failed.';
+        errorBox?.classList.remove('hidden');
+        errorBox?.classList.add('flex');
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+async function loadTenantProfile() {
+    const response = await apiFetch(`${API_URL}/saas/me`, { includeBranchContext: false });
+    if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Could not load workspace details.'));
+    currentTenant = await response.json();
+    applyTenantBranding();
+    const usage = currentTenant.usage || {};
+    const plan = currentTenant.plan || {};
+    const usageText = document.getElementById('tenantUsageText');
+    if (usageText) usageText.textContent =
+        `${usage.users || 0}/${plan.maxUsers ?? '∞'} users · ${usage.branches || 0}/${plan.maxBranches ?? '∞'} branches`;
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
+        ...readStoredSession(),
+        tenant: {
+            id: currentTenant.tenantId,
+            name: currentTenant.name,
+            slug: currentTenant.slug,
+            currencyCode: currentTenant.currencyCode,
+            status: currentTenant.status,
+            plan: currentTenant.plan
+        }
+    }));
+}
+
+async function openSaasBilling() {
+    const modal = document.getElementById('saasBillingModal');
+    const status = document.getElementById('saasBillingStatus');
+    const options = document.getElementById('saasPlanOptions');
+    modal?.classList.remove('hidden');
+    modal?.classList.add('flex');
+    if (status) status.textContent = 'Loading available plans…';
+    if (options) options.innerHTML = '';
+    try {
+        const response = await apiFetch(`${API_URL}/saas/plans`, { includeBranchContext: false });
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Unable to load subscription plans.'));
+        const plans = await response.json();
+        if (!plans.length) throw new Error('No active plans are available.');
+        const quota = value => Number(value) >= 2147483647 ? 'Unlimited' : Number(value).toLocaleString('en-US');
+        options.innerHTML = plans.map(plan => `<button type="button" data-plan-code="${escapeHtml(plan.code)}" class="saas-plan-option rounded-xl border border-slate-700 bg-slate-900 p-4 text-left hover:border-sky-500">
+            <span class="block text-sm font-extrabold">${escapeHtml(plan.name)}</span>
+            <span class="mt-1 block text-xs text-slate-400">${quota(plan.maxUsers)} users · ${quota(plan.maxBranches)} branches · ${quota(plan.maxWarehouses)} warehouses</span>
+        </button>`).join('');
+        options.querySelectorAll('.saas-plan-option').forEach(button => {
+            button.addEventListener('click', () => changeSaasPlan(button.dataset.planCode));
+        });
+        if (status) status.textContent = 'Plan changes update workspace limits. Checkout and payment processing are not configured.';
+    } catch (error) {
+        if (status) status.textContent = error.message;
+    }
+}
+
+function closeSaasBilling() {
+    const modal = document.getElementById('saasBillingModal');
+    modal?.classList.add('hidden');
+    modal?.classList.remove('flex');
+}
+
+async function changeSaasPlan(planCode) {
+    const status = document.getElementById('saasBillingStatus');
+    try {
+        const response = await apiFetch(`${API_URL}/saas/subscription`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            includeBranchContext: false,
+            body: JSON.stringify({ planCode })
+        });
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Could not change plan.'));
+        const result = await response.json();
+        await loadTenantProfile();
+        if (status) status.textContent = result.message || 'Plan updated.';
+        showToast(result.message || 'Plan updated.', 'success');
+    } catch (error) {
+        if (status) status.textContent = error.message;
+        showToast(error.message || 'Could not change plan.', 'error');
+    }
+}
+
+function toggleSaasTheme() {
+    const isLight = document.body.classList.toggle('saas-light');
+    localStorage.setItem('ERP_SAAS_THEME', isLight ? 'light' : 'dark');
+    const icon = document.getElementById('themeToggleIcon');
+    if (icon) icon.className = `fa-solid ${isLight ? 'fa-moon' : 'fa-sun'}`;
+}
+
+async function loadPlatformTenants() {
+    const body = document.getElementById('platformTenantsTableBody');
+    const status = document.getElementById('platformTenantsStatus');
+    if (!body) return;
+    if (status) status.textContent = 'Loading tenant workspaces…';
+    try {
+        const response = await apiFetch(`${API_URL}/saas/platform/tenants`, { includeBranchContext: false });
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Could not load tenant workspaces.'));
+        const data = await response.json();
+        const tenants = Array.isArray(data) ? data : data.value || [];
+        body.innerHTML = tenants.map(tenant => {
+            const isPlatformTenant = Number(tenant.tenantId) === 2;
+            const action = tenant.status === 'Suspended' ? 'Active' : 'Suspended';
+            const actionLabel = action === 'Active' ? 'Reactivate' : 'Suspend';
+            return `<tr class="border-b border-slate-700">
+                <td class="p-3 font-bold">${escapeHtml(tenant.name)}</td>
+                <td class="p-3 font-mono">${escapeHtml(tenant.slug)}</td>
+                <td class="p-3">${escapeHtml(tenant.plan || '—')}</td>
+                <td class="p-3">${escapeHtml(tenant.currencyCode)}</td>
+                <td class="p-3">${escapeHtml(tenant.status)}</td>
+                <td class="p-3">${Number(tenant.users) || 0}</td>
+                <td class="p-3">${tenant.createdAt ? new Date(tenant.createdAt).toLocaleDateString('en-US') : '—'}</td>
+                <td class="p-3"><button type="button" class="platform-tenant-status rounded-lg border border-slate-600 px-2.5 py-1.5 text-xs font-bold hover:border-sky-500" data-tenant-id="${Number(tenant.tenantId)}" data-tenant-status="${action}" ${isPlatformTenant ? 'disabled title="The platform workspace cannot be suspended."' : ''}>${actionLabel}</button></td>
+            </tr>`;
+        }).join('') || '<tr><td colspan="8" class="p-6 text-center text-slate-500">No workspaces found.</td></tr>';
+        body.querySelectorAll('.platform-tenant-status:not(:disabled)').forEach(button => {
+            button.addEventListener('click', () => updatePlatformTenantStatus(
+                Number(button.dataset.tenantId),
+                button.dataset.tenantStatus
+            ));
+        });
+        if (status) status.textContent = `${tenants.length} workspaces`;
+    } catch (error) {
+        if (status) status.textContent = error.message || 'Could not load tenant workspaces.';
+        showToast(error.message || 'Could not load tenant workspaces.', 'error');
+    }
+}
+
+async function updatePlatformTenantStatus(tenantId, status) {
+    if (!Number.isInteger(tenantId) || tenantId <= 0 || !['Active', 'Suspended'].includes(status)) return;
+    try {
+        const response = await apiFetch(`${API_URL}/saas/platform/tenants/${tenantId}/status`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            includeBranchContext: false,
+            body: JSON.stringify({ status })
+        });
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Could not update tenant status.'));
+        showToast(`Workspace status changed to ${status}.`, 'success');
+        await loadPlatformTenants();
+    } catch (error) {
+        showToast(error.message || 'Could not update tenant status.', 'error');
+    }
+}
+
+async function initializeDevDemoLogins() {
+    try {
+        const response = await fetch(`${API_URL.replace(/\/api$/, '')}/health`);
+        const health = response.ok ? await response.json() : null;
+        document.getElementById('devDemoLogin')?.classList.toggle('hidden', health?.environment !== 'Development');
+    } catch {
+        document.getElementById('devDemoLogin')?.classList.add('hidden');
+    }
 }
 
 function logoutUser() {
@@ -916,9 +1152,15 @@ async function restoreSession() {
             token: session.token,
             expiresAt: session.expiresAt,
             role: user.role || session.role,
+            tenant: me.tenant || session.tenant || null,
             user
         });
 
+        if (currentUserRole === 'PlatformSuperAdmin') {
+            switchSection('platform-tenants');
+            return;
+        }
+        await loadTenantProfile();
         await loadBranches();
         await loadFrontendRolePermissions();
         applyRolePermissions(currentUserRole);
@@ -1195,7 +1437,7 @@ function switchSection(sectionId, options = {}) {
         return;
     }
 
-    const sections = ['dashboard', 'sales', 'salesreps', 'coa', 'statements', 'finance', 'customers', 'products', 'warehouses', 'stock', 'pricing', 'forecast', 'purchases', 'hr', 'imports', 'costcenters', 'audit', 'settings', 'users'];
+    const sections = ['dashboard', 'platform-tenants', 'sales', 'salesreps', 'coa', 'statements', 'finance', 'customers', 'products', 'warehouses', 'stock', 'pricing', 'forecast', 'purchases', 'hr', 'imports', 'costcenters', 'audit', 'settings', 'users'];
     sections.forEach(sec => {
         const el = document.getElementById(`section-${sec}`);
         if (el) el.classList.add('hidden');
@@ -1276,6 +1518,7 @@ function switchSection(sectionId, options = {}) {
     if (sectionId === 'audit') loadAuditLogsTable();
     if (sectionId === 'settings') loadSettings();
     if (sectionId === 'users') loadUsersTable();
+    if (sectionId === 'platform-tenants') loadPlatformTenants();
 }
 
 // ============================================================================
@@ -4112,7 +4355,9 @@ async function loadSettings() {
         const res = await apiFetch(`${API_URL}/Settings`);
         if (res.ok) {
             const data = await res.json();
-            if (data && data.companyName) globalSettings = data;
+            if (data && data.companyName) {
+                globalSettings = { ...data, companyName: currentTenant?.name || data.companyName };
+            }
 
             const fields = {
                 setCompanyName: globalSettings.companyName,
@@ -4129,8 +4374,7 @@ async function loadSettings() {
                 if (el && value !== undefined && value !== null) el.value = value;
             });
 
-            const companyName = document.getElementById('topbarCompanyName');
-            if (companyName) companyName.textContent = getCompanyDisplayName(globalSettings.companyName);
+            applyTenantBranding();
         }
     } catch (e) {
         console.error(e);
@@ -4160,6 +4404,9 @@ async function handleSettingsSubmit(event) {
             throw new Error(err.message || 'تعذر حفظ الإعدادات');
         }
         globalSettings = { ...globalSettings, ...payload };
+        await loadTenantProfile();
+        globalSettings.companyName = currentTenant?.name || globalSettings.companyName;
+        globalSettings.currencySymbol = { KWD: 'د.ك', SAR: 'ر.س', EGP: 'ج.م' }[currentTenant?.currencyCode] || currentTenant?.currencyCode || globalSettings.currencySymbol;
         showToast('تم حفظ الإعدادات بنجاح', 'success');
     } catch (error) {
         showToast(error.message, 'error');
@@ -4890,30 +5137,29 @@ async function previewDataImport() {
         const batchSize = Number(document.getElementById('importBatchSize')?.value || 50);
         if (batchSize < 1 || batchSize > 100 || !Number.isInteger(batchSize)) throw new Error('Batch size must be a whole number from 1 to 100.');
         if (['Invoices', 'StockMovements'].includes(entity) && !warehouseID) throw new Error('Select a target warehouse before previewing.');
-        const results = [];
-        let valid = 0;
-        for (let offset = 0; offset < parsedImportRows.length; offset += batchSize) {
-            const rows = parsedImportRows.slice(offset, offset + batchSize);
-            const response = await apiFetch(`${API_URL}/DataImports/preview`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                includeBranchContext: false,
-                body: JSON.stringify({
-                    entity, rows, branchID, warehouseID,
-                    batchSize, affectStock: !!document.getElementById('importAffectStock')?.checked
-                })
-            });
-            if (!response.ok) throw new Error(await getApiErrorMessage(response, `Could not validate rows starting at ${parsedImportRowNumbers[offset]}.`));
-            const preview = await response.json();
-            valid += Number(preview.valid) || 0;
-            (preview.rows || []).forEach(result => results.push({
-                ...result, rowNumber: parsedImportRowNumbers[offset + result.rowNumber - 1] ?? offset + result.rowNumber
-            }));
-        }
+        const sampleSize = Math.min(batchSize, 100, parsedImportRows.length);
+        const response = await apiFetch(`${API_URL}/DataImports/preview`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            includeBranchContext: false,
+            body: JSON.stringify({
+                entity,
+                rows: parsedImportRows.slice(0, sampleSize),
+                branchID,
+                warehouseID,
+                batchSize: sampleSize,
+                affectStock: !!document.getElementById('importAffectStock')?.checked
+            })
+        });
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Could not preview the file.'));
+        const preview = await response.json();
+        const results = (preview.rows || []).map(result => ({
+            ...result,
+            rowNumber: parsedImportRowNumbers[result.rowNumber - 1] ?? result.rowNumber + 1
+        }));
         renderImportResults(results);
-        importPreviewPassed = results.some(result => result.success) && parsedImportRows.length > 0;
-        const startButton = document.getElementById('btnStartDataImport');
+        importPreviewPassed = parsedImportRows.length > 0;
         if (startButton) startButton.disabled = !importPreviewPassed;
-        if (status) status.textContent = `Previewed ${parsedImportRows.length} rows: ${valid} valid, ${parsedImportRows.length - valid} need review.`;
+        if (status) status.textContent = `Previewed the first ${sampleSize} of ${parsedImportRows.length} rows: ${preview.valid} valid, ${preview.invalid} needing review. The queued job validates every row.`;
     } catch (error) {
         if (status) status.textContent = error.message || 'Could not preview the file.';
         showToast(error.message || 'Could not preview the file.', 'error');
@@ -4941,28 +5187,49 @@ async function startDataImport() {
     }
     if (startButton) startButton.disabled = true;
     if (progress) { progress.classList.remove('hidden'); progress.value = 0; }
-    const results = [];
-    let imported = 0;
     try {
-        for (let offset = 0; offset < parsedImportRows.length; offset += batchSize) {
-            const rows = parsedImportRows.slice(offset, offset + batchSize);
-            const response = await apiFetch(`${API_URL}/DataImports/batch`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                includeBranchContext: false,
-                body: JSON.stringify({ entity, rows, branchID, warehouseID, affectStock, batchSize })
-            });
-            if (!response.ok) throw new Error(await getApiErrorMessage(response, `Import batch failed at row ${offset + 1}.`));
-            const batchResult = await response.json();
-            imported += Number(batchResult.imported) || 0;
-            (batchResult.results || []).forEach(result => results.push({
-                ...result, rowNumber: parsedImportRowNumbers[offset + result.rowNumber - 1] ?? offset + result.rowNumber
-            }));
-            if (progress) progress.value = Math.round(((offset + rows.length) / parsedImportRows.length) * 100);
-            if (status) status.textContent = `Progress: ${Math.min(offset + rows.length, parsedImportRows.length)} / ${parsedImportRows.length} rows — ${imported} imported.`;
-            renderImportResults(results);
+        const requestPrefix = JSON.stringify({ entity, branchID, warehouseID, affectStock, batchSize });
+        const prefix = requestPrefix.slice(0, -1) + ',"rows":[';
+        const chunks = [prefix];
+        for (let offset = 0; offset < parsedImportRows.length; offset += 1000) {
+            const end = Math.min(offset + 1000, parsedImportRows.length);
+            chunks.push(parsedImportRows.slice(offset, end).map(row => JSON.stringify(row)).join(','));
+            if (end < parsedImportRows.length) chunks.push(',');
+            if (end < parsedImportRows.length) await new Promise(resolve => setTimeout(resolve, 0));
         }
-        if (status) status.textContent = `Import complete: ${imported} succeeded, ${parsedImportRows.length - imported} skipped/failed out of ${parsedImportRows.length}.`;
-        showToast(`Imported ${imported} of ${parsedImportRows.length} rows.`, imported === parsedImportRows.length ? 'success' : 'error');
+        chunks.push(']}');
+        const createResponse = await apiFetch(`${API_URL}/DataImports/jobs`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            includeBranchContext: false,
+            body: chunks.join('')
+        });
+        if (!createResponse.ok) throw new Error(await getApiErrorMessage(createResponse, 'Could not queue the import job.'));
+        const created = await createResponse.json();
+        if (!created.id) throw new Error('The server did not return an import job identifier.');
+
+        let job;
+        do {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            const pollResponse = await apiFetch(`${API_URL}/DataImports/jobs/${encodeURIComponent(created.id)}?page=1&pageSize=1000`, {
+                includeBranchContext: false
+            });
+            if (!pollResponse.ok) throw new Error(await getApiErrorMessage(pollResponse, 'Could not read import progress.'));
+            const poll = await pollResponse.json();
+            job = poll.job;
+            if (!job) throw new Error('The server returned an invalid import job status.');
+            if (progress) progress.value = job.totalRows ? Math.round((job.processedRows / job.totalRows) * 100) : 0;
+            if (status) status.textContent = `Job ${created.id}: ${job.status} — ${job.processedRows}/${job.totalRows} processed, ${job.importedRows} imported, ${job.failedRows} failed.`;
+            renderImportResults((poll.failedRows || []).map(row => ({
+                rowNumber: parsedImportRowNumbers[row.rowNumber - 1] ?? row.rowNumber + 1,
+                success: false,
+                message: row.message
+            })));
+            if (job.status === 'Failed') throw new Error(job.errorMessage || 'The import job failed.');
+        } while (job.status !== 'Completed');
+
+        if (status) status.textContent = `Import complete: ${job.importedRows} imported, ${job.failedRows} failed out of ${job.totalRows}.${job.failedRows > 1000 ? ' Showing the first 1,000 row errors.' : ''}`;
+        showToast(`Imported ${job.importedRows} of ${job.totalRows} rows.`, job.failedRows === 0 ? 'success' : 'error');
         importPreviewPassed = false;
     } catch (error) {
         if (status) status.textContent = error.message || 'Import stopped because of an error.';
@@ -5041,6 +5308,12 @@ function closePrintModal() {
 window.addEventListener('DOMContentLoaded', async () => {
     document.documentElement.lang = 'en';
     document.documentElement.dir = 'ltr';
+    if (localStorage.getItem('ERP_SAAS_THEME') === 'light') {
+        document.body.classList.add('saas-light');
+        const themeIcon = document.getElementById('themeToggleIcon');
+        if (themeIcon) themeIcon.className = 'fa-solid fa-moon';
+    }
+    await initializeDevDemoLogins();
     const nativeConfirm = window.confirm.bind(window);
     window.confirm = message => nativeConfirm(translateEnglishText(message));
     if (window.Chart) {

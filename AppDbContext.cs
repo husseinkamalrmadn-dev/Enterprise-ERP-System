@@ -1,11 +1,67 @@
 using Microsoft.EntityFrameworkCore;
+using EnterpriseERP.API.Services;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json.Serialization;
 
 namespace EnterpriseERP.API.Data
 {
-    public class AppUser
+    public interface ITenantOwned
+    {
+        int TenantId { get; set; }
+    }
+
+    public abstract class TenantOwnedEntity : ITenantOwned
+    {
+        public int TenantId { get; set; }
+    }
+
+    public class SubscriptionPlan
+    {
+        [Key]
+        public int SubscriptionPlanId { get; set; }
+
+        [Required, MaxLength(30)]
+        public string Code { get; set; } = string.Empty;
+
+        [Required, MaxLength(100)]
+        public string Name { get; set; } = string.Empty;
+
+        public int MaxUsers { get; set; }
+        public int MaxBranches { get; set; }
+        public int MaxWarehouses { get; set; }
+        public int MaxImportRows { get; set; }
+        public bool IncludesForecasting { get; set; }
+        public bool IncludesAdvancedAnalytics { get; set; }
+        public bool IncludesAuditLogs { get; set; }
+        public bool IsActive { get; set; } = true;
+    }
+
+    public class Tenant
+    {
+        [Key]
+        public int TenantId { get; set; }
+
+        [Required, MaxLength(160)]
+        public string Name { get; set; } = string.Empty;
+
+        [Required, MaxLength(80)]
+        public string Slug { get; set; } = string.Empty;
+
+        [Required, MaxLength(3)]
+        public string CurrencyCode { get; set; } = "KWD";
+
+        [Required, MaxLength(30)]
+        public string Status { get; set; } = "Trial";
+
+        public int SubscriptionPlanId { get; set; }
+        public SubscriptionPlan? SubscriptionPlan { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public DateTime? TrialEndsAt { get; set; }
+        public DateTime? UpdatedAt { get; set; }
+    }
+
+    public class AppUser : TenantOwnedEntity
     {
         [Key]
         public int Id { get; set; }
@@ -37,7 +93,7 @@ namespace EnterpriseERP.API.Data
         public ICollection<AppUserBranch> BranchAccess { get; set; } = new List<AppUserBranch>();
     }
 
-    public class Branch
+    public class Branch : TenantOwnedEntity
     {
         [Key]
         public int BranchID { get; set; }
@@ -64,7 +120,7 @@ namespace EnterpriseERP.API.Data
         public DateTime CreatedAt { get; set; } = DateTime.Now;
     }
 
-    public class AppUserBranch
+    public class AppUserBranch : TenantOwnedEntity
     {
         public int AppUserId { get; set; }
         public AppUser AppUser { get; set; } = null!;
@@ -73,7 +129,7 @@ namespace EnterpriseERP.API.Data
         public Branch Branch { get; set; } = null!;
     }
 
-    public class Customer
+    public class Customer : TenantOwnedEntity
     {
         [Key]
         public int CustomerID { get; set; }
@@ -100,7 +156,7 @@ namespace EnterpriseERP.API.Data
         public DateTime CreatedAt { get; set; } = DateTime.Now;
     }
 
-    public class Product
+    public class Product : TenantOwnedEntity
     {
         [Key]
         public int ProductID { get; set; }
@@ -124,7 +180,7 @@ namespace EnterpriseERP.API.Data
         public bool IsActive { get; set; } = true;
     }
 
-    public class Warehouse
+    public class Warehouse : TenantOwnedEntity
     {
         [Key]
         public int WarehouseID { get; set; }
@@ -134,7 +190,7 @@ namespace EnterpriseERP.API.Data
         public Branch? Branch { get; set; }
     }
 
-    public class ProductStock
+    public class ProductStock : TenantOwnedEntity
     {
         [Key]
         public int StockID { get; set; }
@@ -144,7 +200,7 @@ namespace EnterpriseERP.API.Data
         public decimal QuantityReserved { get; set; }
     }
 
-    public class ProductPrice
+    public class ProductPrice : TenantOwnedEntity
     {
         [Key]
         public int ProductPriceID { get; set; }
@@ -173,7 +229,7 @@ namespace EnterpriseERP.API.Data
         public string? UpdatedBy { get; set; }
     }
 
-    public class StockMovement
+    public class StockMovement : TenantOwnedEntity
     {
         [Key]
         public int StockMovementID { get; set; }
@@ -200,7 +256,7 @@ namespace EnterpriseERP.API.Data
         public string CreatedBy { get; set; } = "System";
     }
 
-    public class SalesOrder
+    public class SalesOrder : TenantOwnedEntity
     {
         [Key]
         public int OrderID { get; set; }
@@ -228,7 +284,7 @@ namespace EnterpriseERP.API.Data
         public List<SalesOrderItem>? Items { get; set; }
     }
 
-    public class SalesOrderItem
+    public class SalesOrderItem : TenantOwnedEntity
     {
         [Key]
         public int OrderItemID { get; set; }
@@ -247,7 +303,7 @@ namespace EnterpriseERP.API.Data
     }
 
     // MODULE 1: Suppliers & Purchases
-    public class Supplier
+    public class Supplier : TenantOwnedEntity
     {
         [Key]
         public int SupplierID { get; set; }
@@ -259,7 +315,7 @@ namespace EnterpriseERP.API.Data
         public DateTime CreatedAt { get; set; } = DateTime.Now;
     }
 
-    public class PurchaseOrder
+    public class PurchaseOrder : TenantOwnedEntity
     {
         [Key]
         public int PurchaseOrderID { get; set; }
@@ -276,7 +332,7 @@ namespace EnterpriseERP.API.Data
         public string? Notes { get; set; }
     }
 
-    public class PurchaseOrderItem
+    public class PurchaseOrderItem : TenantOwnedEntity
     {
         [Key]
         public int PurchaseOrderItemID { get; set; }
@@ -287,7 +343,7 @@ namespace EnterpriseERP.API.Data
     }
 
     // MODULE 2: Core Accounting & Finance
-    public class Account
+    public class Account : TenantOwnedEntity
     {
         [Key]
         public int AccountID { get; set; }
@@ -325,7 +381,7 @@ namespace EnterpriseERP.API.Data
         public DateTime CreatedAt { get; set; } = DateTime.Now;
     }
 
-    public class CostCenter
+    public class CostCenter : TenantOwnedEntity
     {
         [Key]
         public int CostCenterID { get; set; }
@@ -342,7 +398,7 @@ namespace EnterpriseERP.API.Data
         public DateTime CreatedAt { get; set; } = DateTime.Now;
     }
 
-    public class JournalEntry
+    public class JournalEntry : TenantOwnedEntity
     {
         [Key]
         public int EntryID { get; set; }
@@ -392,7 +448,7 @@ namespace EnterpriseERP.API.Data
         public int? ReferenceId { get => SourceDocumentID; set => SourceDocumentID = value; }
     }
 
-    public class JournalEntryLine
+    public class JournalEntryLine : TenantOwnedEntity
     {
         [Key]
         public int LineID { get; set; }
@@ -420,7 +476,7 @@ namespace EnterpriseERP.API.Data
     }
 
     // Commercial Invoices & Sales Cycle (Quotation -> SalesOrder -> Invoice -> CreditNote)
-    public class Invoice
+    public class Invoice : TenantOwnedEntity
     {
         [Key]
         public int InvoiceID { get; set; }
@@ -508,7 +564,7 @@ namespace EnterpriseERP.API.Data
             : 0m;
     }
 
-    public class InvoiceItem
+    public class InvoiceItem : TenantOwnedEntity
     {
         [Key]
         public int InvoiceItemID { get; set; }
@@ -542,7 +598,7 @@ namespace EnterpriseERP.API.Data
     }
 
     // MODULE 3: HR & Payroll
-    public class Employee
+    public class Employee : TenantOwnedEntity
     {
         [Key]
         public int EmployeeID { get; set; }
@@ -556,7 +612,7 @@ namespace EnterpriseERP.API.Data
         public bool IsActive { get; set; } = true;
     }
 
-    public class Payroll
+    public class Payroll : TenantOwnedEntity
     {
         [Key]
         public int PayrollID { get; set; }
@@ -570,7 +626,7 @@ namespace EnterpriseERP.API.Data
     }
 
     // MODULE 4: Audit Logs & System Settings
-    public class AuditLog
+    public class AuditLog : TenantOwnedEntity
     {
         [Key]
         public int LogID { get; set; }
@@ -603,7 +659,7 @@ namespace EnterpriseERP.API.Data
         public string? Summary { get => Details; set => Details = value; }
     }
 
-    public class SystemSetting
+    public class SystemSetting : TenantOwnedEntity
     {
         [Key]
         public int SettingID { get; set; }
@@ -617,7 +673,7 @@ namespace EnterpriseERP.API.Data
         public string? CommercialRegister { get; set; } = "CR-1049283";
     }
 
-    public class RolePermission
+    public class RolePermission : TenantOwnedEntity
     {
         [Key]
         public int RolePermissionID { get; set; }
@@ -638,11 +694,165 @@ namespace EnterpriseERP.API.Data
         public string UpdatedBy { get; set; } = "System";
     }
 
+    public sealed class ImportJob : TenantOwnedEntity
+    {
+        [Key]
+        public Guid ImportJobId { get; set; } = Guid.NewGuid();
+
+        [Required, MaxLength(40)]
+        public string Entity { get; set; } = string.Empty;
+
+        [Required, MaxLength(20)]
+        public string Status { get; set; } = "Queued";
+
+        [Required]
+        public string RequestJson { get; set; } = string.Empty;
+
+        public int TotalRows { get; set; }
+        public int ProcessedRows { get; set; }
+        public int ImportedRows { get; set; }
+        public int FailedRows { get; set; }
+        public int? BranchID { get; set; }
+        public int? WarehouseID { get; set; }
+        public bool AffectStock { get; set; }
+        public int BatchSize { get; set; }
+        public int CreatedByUserId { get; set; }
+
+        [MaxLength(1000)]
+        public string? ErrorMessage { get; set; }
+
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    }
+
+    public sealed class ImportJobRowResult : TenantOwnedEntity
+    {
+        [Key]
+        public Guid ImportJobRowResultId { get; set; } = Guid.NewGuid();
+        public Guid ImportJobId { get; set; }
+        public ImportJob? ImportJob { get; set; }
+        public int RowNumber { get; set; }
+
+        [Required, MaxLength(2000)]
+        public string Message { get; set; } = string.Empty;
+
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    }
+
     public class AppDbContext : DbContext
     {
-        public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
+        private readonly ITenantContext _tenantContext;
+
+        public AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext tenantContext) : base(options)
+        {
+            _tenantContext = tenantContext;
+        }
+
+        private int? CurrentTenantId => _tenantContext.TenantId;
+        public int? TenantScopeId => CurrentTenantId;
+
+        public override int SaveChanges()
+        {
+            StampTenantOwnership();
+            return base.SaveChanges();
+        }
+
+        public override int SaveChanges(bool acceptAllChangesOnSuccess)
+        {
+            StampTenantOwnership();
+            return base.SaveChanges(acceptAllChangesOnSuccess);
+        }
+
+        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            StampTenantOwnership();
+            return SaveChangesWithQuotaCheckAsync(cancellationToken);
+        }
+
+        public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+        {
+            StampTenantOwnership();
+            return SaveChangesWithQuotaCheckAsync(cancellationToken, acceptAllChangesOnSuccess);
+        }
+
+        private async Task<int> SaveChangesWithQuotaCheckAsync(
+            CancellationToken cancellationToken,
+            bool acceptAllChangesOnSuccess = true)
+        {
+            await EnsureTenantQuotasAsync(cancellationToken);
+            return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        }
+
+        private async Task EnsureTenantQuotasAsync(CancellationToken cancellationToken)
+        {
+            var tenantId = CurrentTenantId;
+            if (!tenantId.HasValue)
+                return;
+
+            var addedUsers = ChangeTracker.Entries<AppUser>().Count(entry => entry.State == EntityState.Added);
+            var addedBranches = ChangeTracker.Entries<Branch>().Count(entry => entry.State == EntityState.Added);
+            var addedWarehouses = ChangeTracker.Entries<Warehouse>().Count(entry => entry.State == EntityState.Added);
+            if (addedUsers + addedBranches + addedWarehouses == 0)
+                return;
+
+            var tenantPlan = await Tenants.AsNoTracking()
+                .Where(tenant => tenant.TenantId == tenantId.Value)
+                .Select(tenant => new
+                {
+                    tenant.Status,
+                    tenant.SubscriptionPlan!.MaxUsers,
+                    tenant.SubscriptionPlan.MaxBranches,
+                    tenant.SubscriptionPlan.MaxWarehouses
+                })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (tenantPlan == null)
+                throw new InvalidOperationException("The tenant context does not identify an existing workspace.");
+            if (tenantPlan.Status is "Suspended" or "Disabled")
+                throw new TenantQuotaExceededException("TENANT_SUSPENDED", "This workspace is suspended.");
+
+            if (addedUsers > 0 && await AppUsers.CountAsync(cancellationToken) + addedUsers > tenantPlan.MaxUsers)
+                throw new TenantQuotaExceededException("USER_QUOTA_EXCEEDED", "The workspace user limit has been reached.");
+            if (addedBranches > 0 && await Branches.CountAsync(cancellationToken) + addedBranches > tenantPlan.MaxBranches)
+                throw new TenantQuotaExceededException("BRANCH_QUOTA_EXCEEDED", "The workspace branch limit has been reached.");
+            if (addedWarehouses > 0 && await Warehouses.CountAsync(cancellationToken) + addedWarehouses > tenantPlan.MaxWarehouses)
+                throw new TenantQuotaExceededException("WAREHOUSE_QUOTA_EXCEEDED", "The workspace warehouse limit has been reached.");
+        }
+
+        private void ApplyTenantModelConfiguration<TEntity>(ModelBuilder modelBuilder)
+            where TEntity : class, ITenantOwned
+        {
+            var entity = modelBuilder.Entity<TEntity>();
+            entity.HasQueryFilter(row => row.TenantId == CurrentTenantId);
+            entity.HasOne<Tenant>()
+                .WithMany()
+                .HasForeignKey(row => row.TenantId)
+                .OnDelete(DeleteBehavior.Restrict);
+        }
+
+        private void StampTenantOwnership()
+        {
+            var tenantId = CurrentTenantId;
+            foreach (var entry in ChangeTracker.Entries<ITenantOwned>())
+            {
+                if (!tenantId.HasValue || tenantId.Value <= 0)
+                    throw new InvalidOperationException("A valid tenant context is required to save tenant-owned records.");
+
+                if (entry.State == EntityState.Added)
+                {
+                    entry.Entity.TenantId = tenantId.Value;
+                    continue;
+                }
+
+                if (entry.Entity.TenantId != tenantId.Value)
+                    throw new InvalidOperationException("A record cannot be modified outside its owning tenant.");
+
+                entry.Property(nameof(ITenantOwned.TenantId)).IsModified = false;
+            }
+        }
 
         public DbSet<AppUser> AppUsers => Set<AppUser>();
+        public DbSet<Tenant> Tenants => Set<Tenant>();
+        public DbSet<SubscriptionPlan> SubscriptionPlans => Set<SubscriptionPlan>();
         public DbSet<Branch> Branches => Set<Branch>();
         public DbSet<AppUserBranch> AppUserBranches => Set<AppUserBranch>();
         public DbSet<Customer> Customers => Set<Customer>();
@@ -677,31 +887,116 @@ namespace EnterpriseERP.API.Data
         public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
         public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
         public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
+        public DbSet<ImportJob> ImportJobs => Set<ImportJob>();
+        public DbSet<ImportJobRowResult> ImportJobRowResults => Set<ImportJobRowResult>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
 
+            modelBuilder.Entity<Tenant>()
+                .HasIndex(tenant => tenant.Slug)
+                .IsUnique();
+            modelBuilder.Entity<SubscriptionPlan>()
+                .HasIndex(plan => plan.Code)
+                .IsUnique();
+            modelBuilder.Entity<Tenant>()
+                .HasOne(tenant => tenant.SubscriptionPlan)
+                .WithMany()
+                .HasForeignKey(tenant => tenant.SubscriptionPlanId)
+                .OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<SubscriptionPlan>().HasData(
+                new SubscriptionPlan
+                {
+                    SubscriptionPlanId = 1, Code = "FREE", Name = "Free Trial",
+                    MaxUsers = 5, MaxBranches = 1, MaxWarehouses = 2, MaxImportRows = 1000,
+                    IncludesForecasting = false, IncludesAdvancedAnalytics = false, IncludesAuditLogs = true, IsActive = true
+                },
+                new SubscriptionPlan
+                {
+                    SubscriptionPlanId = 2, Code = "PRO", Name = "Pro",
+                    MaxUsers = 25, MaxBranches = 10, MaxWarehouses = 50, MaxImportRows = 10000,
+                    IncludesForecasting = true, IncludesAdvancedAnalytics = true, IncludesAuditLogs = true, IsActive = true
+                },
+                new SubscriptionPlan
+                {
+                    SubscriptionPlanId = 3, Code = "ENTERPRISE", Name = "Enterprise",
+                    MaxUsers = int.MaxValue, MaxBranches = int.MaxValue, MaxWarehouses = int.MaxValue, MaxImportRows = 500000,
+                    IncludesForecasting = true, IncludesAdvancedAnalytics = true, IncludesAuditLogs = true, IsActive = true
+                });
+            modelBuilder.Entity<Tenant>().HasData(
+                new Tenant
+                {
+                    TenantId = 1, Name = "New Trina Company", Slug = "new-trina",
+                    CurrencyCode = "KWD", Status = "Active", SubscriptionPlanId = 2,
+                    CreatedAt = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc)
+                },
+                new Tenant
+                {
+                    TenantId = 2, Name = "New Trina SaaS Platform", Slug = "platform",
+                    CurrencyCode = "KWD", Status = "Active", SubscriptionPlanId = 3,
+                    CreatedAt = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc)
+                },
+                new Tenant
+                {
+                    TenantId = 3, Name = "New Trina SaaS Demo", Slug = "trina-demo",
+                    CurrencyCode = "KWD", Status = "Trial", SubscriptionPlanId = 2,
+                    CreatedAt = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc)
+                });
+
+            modelBuilder.Entity<ImportJob>()
+                .HasIndex(job => new { job.TenantId, job.CreatedAt });
+            modelBuilder.Entity<ImportJob>()
+                .HasIndex(job => new { job.TenantId, job.Status });
+            modelBuilder.Entity<ImportJobRowResult>()
+                .HasIndex(row => new { row.TenantId, row.ImportJobId, row.RowNumber })
+                .IsUnique();
+            modelBuilder.Entity<ImportJobRowResult>()
+                .HasOne(row => row.ImportJob)
+                .WithMany()
+                .HasForeignKey(row => row.ImportJobId)
+                .OnDelete(DeleteBehavior.Cascade);
+            foreach (var entityType in modelBuilder.Model.GetEntityTypes()
+                         .Where(type => typeof(ITenantOwned).IsAssignableFrom(type.ClrType)))
+            {
+                var entity = modelBuilder.Entity(entityType.ClrType);
+                foreach (var indexedProperty in new[] { "CreatedAt", "Status", "SKU" })
+                {
+                    if (entityType.FindProperty(indexedProperty) != null)
+                        entity.HasIndex("TenantId", indexedProperty);
+                }
+
+                var method = typeof(AppDbContext).GetMethod(
+                    nameof(ApplyTenantModelConfiguration),
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .MakeGenericMethod(entityType.ClrType);
+                method.Invoke(this, new object[] { modelBuilder });
+            }
+
             // System Users
             modelBuilder.Entity<AppUser>()
-                .HasIndex(u => u.Username)
-                .IsUnique();
-
-            modelBuilder.Entity<AppUser>()
-                .HasIndex(u => u.Role);
-
-            modelBuilder.Entity<AppUser>()
-                .HasIndex(u => u.Email)
-                .IsUnique()
-                .HasFilter("[Email] IS NOT NULL");
+                .HasIndex(u => new { u.TenantId, u.Role });
 
             modelBuilder.Entity<RolePermission>()
-                .HasIndex(permission => new { permission.Role, permission.Module, permission.Action })
+                .HasIndex(permission => new { permission.TenantId, permission.Role, permission.Module, permission.Action })
                 .IsUnique();
 
             // Branches
             modelBuilder.Entity<Branch>()
-                .HasIndex(b => b.Code)
+                .HasIndex(b => new { b.TenantId, b.Code })
+                .IsUnique();
+
+            modelBuilder.Entity<AppUser>()
+                .HasIndex(user => new { user.TenantId, user.Username })
+                .IsUnique();
+
+            modelBuilder.Entity<AppUser>()
+                .HasIndex(user => new { user.TenantId, user.Email })
+                .IsUnique()
+                .HasFilter("[Email] IS NOT NULL");
+
+            modelBuilder.Entity<Product>()
+                .HasIndex(product => new { product.TenantId, product.SKU })
                 .IsUnique();
 
             modelBuilder.Entity<AppUserBranch>()
@@ -726,25 +1021,25 @@ namespace EnterpriseERP.API.Data
                 .OnDelete(DeleteBehavior.SetNull);
 
             modelBuilder.Entity<ProductStock>()
-                .HasIndex(stock => new { stock.ProductID, stock.WarehouseID })
+                .HasIndex(stock => new { stock.TenantId, stock.ProductID, stock.WarehouseID })
                 .IsUnique();
 
             modelBuilder.Entity<ProductPrice>().Property(price => price.UnitPrice).HasPrecision(18, 3);
             modelBuilder.Entity<StockMovement>().Property(movement => movement.Quantity).HasPrecision(18, 2);
             modelBuilder.Entity<ProductPrice>()
-                .HasIndex(price => new { price.ProductID, price.PriceTier })
+                .HasIndex(price => new { price.TenantId, price.ProductID, price.PriceTier })
                 .IsUnique()
                 .HasFilter("[CustomerID] IS NULL AND [BranchID] IS NULL");
             modelBuilder.Entity<ProductPrice>()
-                .HasIndex(price => new { price.ProductID, price.CustomerID, price.PriceTier })
+                .HasIndex(price => new { price.TenantId, price.ProductID, price.CustomerID, price.PriceTier })
                 .IsUnique()
                 .HasFilter("[CustomerID] IS NOT NULL AND [BranchID] IS NULL");
             modelBuilder.Entity<ProductPrice>()
-                .HasIndex(price => new { price.ProductID, price.BranchID, price.PriceTier })
+                .HasIndex(price => new { price.TenantId, price.ProductID, price.BranchID, price.PriceTier })
                 .IsUnique()
                 .HasFilter("[CustomerID] IS NULL AND [BranchID] IS NOT NULL");
             modelBuilder.Entity<ProductPrice>()
-                .HasIndex(price => new { price.ProductID, price.CustomerID, price.BranchID, price.PriceTier })
+                .HasIndex(price => new { price.TenantId, price.ProductID, price.CustomerID, price.BranchID, price.PriceTier })
                 .IsUnique()
                 .HasFilter("[CustomerID] IS NOT NULL AND [BranchID] IS NOT NULL");
 
@@ -852,7 +1147,7 @@ namespace EnterpriseERP.API.Data
                 .OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<Account>()
-                .HasIndex(a => a.AccountCode)
+                .HasIndex(a => new { a.TenantId, a.AccountCode })
                 .IsUnique();
 
             modelBuilder.Entity<Account>()
@@ -862,12 +1157,12 @@ namespace EnterpriseERP.API.Data
                 .HasIndex(a => a.IsActive);
 
             modelBuilder.Entity<CostCenter>()
-                .HasIndex(c => c.Code)
+                .HasIndex(c => new { c.TenantId, c.Code })
                 .IsUnique();
 
             // Journal Entry indexes
             modelBuilder.Entity<JournalEntry>()
-                .HasIndex(j => j.EntryNumber)
+                .HasIndex(j => new { j.TenantId, j.EntryNumber })
                 .IsUnique()
                 .HasFilter("[EntryNumber] IS NOT NULL");
 
@@ -919,7 +1214,7 @@ namespace EnterpriseERP.API.Data
                 .HasIndex(c => c.CustomerTier);
 
             modelBuilder.Entity<Invoice>()
-                .HasIndex(i => i.InvoiceNumber)
+                .HasIndex(i => new { i.TenantId, i.InvoiceNumber })
                 .IsUnique();
 
             modelBuilder.Entity<Invoice>()

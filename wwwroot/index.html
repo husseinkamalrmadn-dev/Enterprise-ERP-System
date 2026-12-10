@@ -382,6 +382,37 @@
             .global-topbar > div:first-child { min-height: 4.25rem; height: auto; padding-block: .6rem; flex-wrap: wrap; }
             .global-topbar > div:first-child > div:last-child { flex-wrap: wrap; justify-content: flex-start; }
         }
+        body.saas-light, body.saas-light.bg-slate-50 { background: #f5f7fb !important; color: #0f172a !important; }
+        body.saas-light #erpAppShell, body.saas-light #erpWorkspace { background: #f5f7fb !important; }
+        body.saas-light .erp-panel, body.saas-light .erp-card,
+        body.saas-light #modulesHubOverlay > div, body.saas-light #modulesHubOverlay .hub-category {
+            background: #fff !important; border-color: #e2e8f0 !important; color: #0f172a !important;
+            box-shadow: 0 8px 24px rgba(15, 23, 42, .045) !important;
+        }
+        body.saas-light .text-slate-900, body.saas-light .text-slate-800, body.saas-light .text-slate-700 { color: #0f172a !important; }
+        body.saas-light .text-slate-600, body.saas-light .text-slate-500, body.saas-light .text-slate-400 { color: #475569 !important; }
+        body.saas-light [class~="bg-white"], body.saas-light [class~="bg-white/95"],
+        body.saas-light [class~="bg-slate-900"], body.saas-light [class~="bg-slate-800"],
+        body.saas-light [class~="bg-slate-700"] { background-color: #fff !important; }
+        body.saas-light [class~="bg-slate-50"], body.saas-light [class~="bg-slate-50/50"],
+        body.saas-light [class~="bg-slate-50/70"], body.saas-light [class~="bg-slate-100"] { background-color: #f1f5f9 !important; }
+        body.saas-light .erp-input, body.saas-light input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+        body.saas-light select, body.saas-light textarea { background: #fff !important; color: #0f172a !important; border-color: #cbd5e1 !important; }
+        body.saas-light table { color: #334155 !important; }
+        body.saas-light thead th, body.saas-light .erp-panel th, body.saas-light .erp-card th {
+            background: #f1f5f9 !important; color: #334155 !important; border-color: #cbd5e1 !important;
+        }
+        body.saas-light tbody tr:nth-child(even) { background: #f8fafc !important; }
+        body.saas-light td, body.saas-light th { border-color: #e2e8f0 !important; }
+        body.saas-light .global-topbar { background: rgba(255,255,255,.97) !important; border-color: #e2e8f0 !important; }
+        body.saas-light #loginScreenOverlay { background: #f4f7fa !important; }
+        body.saas-light #modulesHubOverlay { background-color: rgba(15,23,42,.35) !important; }
+        body.saas-light #modulesHubOverlay > div { background: #fff !important; }
+        body.saas-light .hub-tile { background: #fff !important; border-color: #e2e8f0 !important; }
+        body.saas-light .hub-tile:hover { background: #f0f9ff !important; border-color: #7dd3fc !important; }
+        body.saas-light .side-nav-heading { color: #94a3b8 !important; }
+        body.saas-light .side-nav-link:not(.is-active) { color: #cbd5e1 !important; }
+        body.saas-light .side-nav-link:not(.is-active):hover { background: #172338 !important; color: #fff !important; }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col selection:bg-blue-600 selection:text-white">
@@ -398,9 +429,9 @@
                 <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-blue-700 to-blue-500 flex items-center justify-center text-white shadow-lg">
                     <i class="fa-solid fa-building-shield text-2xl"></i>
                 </div>
-                <h1 class="text-2xl font-black text-slate-900">New Trina Company</h1>
-                <p class="text-xs font-bold text-blue-700">شركة نيو ترينا • نظام تخطيط موارد المؤسسات المتكامل</p>
-                <p class="text-[11px] text-slate-500">تسجيل الدخول الآمن للموظفين والإدارة (RBAC)</p>
+                <h1 class="text-2xl font-black text-slate-900">Enterprise Workspace</h1>
+                <p class="text-xs font-bold text-blue-700">Multi-tenant ERP platform</p>
+                <p class="text-[11px] text-slate-500">Secure workspace sign-in</p>
             </div>
 
             <div id="loginErrorBox" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-2">
@@ -423,25 +454,46 @@
                         <input type="password" id="loginPassword" required autocomplete="current-password" placeholder="••••••••" class="erp-input w-full rounded-xl pr-9 pl-3 py-2.5 text-sm font-semibold">
                     </div>
                 </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1.5">Workspace slug (if prompted)</label>
+                    <input type="text" id="loginTenantSlug" autocomplete="organization" placeholder="your-workspace" class="erp-input w-full rounded-xl px-3 py-2.5 text-sm font-semibold">
+                </div>
                 <button type="submit" id="btnLoginSubmit" class="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-extrabold shadow-md transition active:scale-[0.99] flex items-center justify-center gap-2">
                     <i class="fa-solid fa-right-to-bracket"></i>
                     <span>دخول إلى النظام</span>
                 </button>
             </form>
 
-            <div class="pt-4 border-t border-slate-100 text-[11px] text-slate-500 space-y-2 bg-slate-50 p-3 rounded-xl border">
-                <div class="font-extrabold text-slate-700">دخول سريع بأدوار جاهزة (Demo):</div>
+            <button type="button" onclick="toggleTenantSignup(true)" class="w-full rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs font-extrabold text-blue-800 hover:bg-blue-100">
+                Create a new company workspace
+            </button>
+            <form id="tenantSignupForm" onsubmit="registerTenant(event)" class="hidden space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <h2 class="text-sm font-extrabold text-slate-900">Start a 14-day workspace trial</h2>
+                <input id="signupCompanyName" required minlength="2" maxlength="160" placeholder="Company name" class="erp-input w-full rounded-lg px-3 py-2 text-sm">
+                <input id="signupWorkspaceSlug" minlength="3" maxlength="80" pattern="[A-Za-z0-9-]+" placeholder="Workspace slug (optional)" class="erp-input w-full rounded-lg px-3 py-2 text-sm">
+                <input id="signupFullName" required minlength="2" maxlength="200" placeholder="Administrator full name" class="erp-input w-full rounded-lg px-3 py-2 text-sm">
+                <input id="signupEmail" required type="email" maxlength="200" placeholder="Work email" class="erp-input w-full rounded-lg px-3 py-2 text-sm">
+                <input id="signupPassword" required type="password" minlength="12" maxlength="128" autocomplete="new-password" placeholder="Password (at least 12 characters)" class="erp-input w-full rounded-lg px-3 py-2 text-sm">
+                <select id="signupCurrency" required class="erp-input w-full rounded-lg px-3 py-2 text-sm">
+                    <option value="KWD">KWD — Kuwaiti Dinar</option><option value="USD">USD — US Dollar</option>
+                    <option value="SAR">SAR — Saudi Riyal</option><option value="EUR">EUR — Euro</option>
+                </select>
+                <div class="flex gap-2">
+                    <button id="btnTenantSignup" type="submit" class="flex-1 rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700">Create workspace</button>
+                    <button type="button" onclick="toggleTenantSignup(false)" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Cancel</button>
+                </div>
+            </form>
+
+            <div id="devDemoLogin" class="hidden pt-4 border-t border-slate-100 text-[11px] text-slate-500 space-y-2 bg-slate-50 p-3 rounded-xl border">
+                <div class="font-extrabold text-slate-700">Development demo sign-in:</div>
                 <div class="grid grid-cols-2 gap-2">
-                    <button type="button" onclick="quickLogin('admin','Admin@123')" class="px-2.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] transition">مدير النظام (Admin)</button>
-                    <button type="button" onclick="quickLogin('accountant','Accountant@123')" class="px-2.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition">محاسب (Accountant)</button>
-                    <button type="button" onclick="quickLogin('sales','Sales@123')" class="px-2.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] transition">مبيعات (Sales)</button>
-                    <button type="button" onclick="quickLogin('warehouse','Warehouse@123')" class="px-2.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] transition">مستودع (Warehouse)</button>
-                    <button type="button" onclick="quickLogin('user','User@123')" class="col-span-2 px-2.5 py-2 rounded-lg bg-slate-600 hover:bg-slate-700 text-white font-bold text-[11px] transition">مستخدم قياسي (User)</button>
+                    <button type="button" onclick="quickLogin('admin','Admin@123','new-trina')" class="px-2.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] transition">Legacy Admin</button>
+                    <button type="button" onclick="quickLogin('accountant','Accountant@123','new-trina')" class="px-2.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition">Accountant</button>
+                    <button type="button" onclick="quickLogin('sales','Sales@123','new-trina')" class="px-2.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] transition">Sales</button>
+                    <button type="button" onclick="quickLogin('warehouse','Warehouse@123','new-trina')" class="px-2.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] transition">Warehouse</button>
+                    <button type="button" onclick="quickLogin('demo@trina-saas.com','Admin@123','trina-demo')" class="col-span-2 px-2.5 py-2 rounded-lg bg-slate-700 hover:bg-slate-800 text-white font-bold text-[11px] transition">SaaS Demo Administrator</button>
                 </div>
-                <div class="text-[10px] text-slate-500 font-mono leading-relaxed">
-                    البريد الإلكتروني مدعوم أيضاً: <strong>admin@newtrina.com</strong> / <strong>Admin@123</strong>
-                </div>
-                <div class="text-[10px] text-slate-400">باقي الحسابات: accountant / sales / warehouse / user — كلمة المرور تتبع نمط <span class="font-mono">Role@123</span></div>
+                <div class="text-[10px] text-slate-500">Demo credentials are available only in Development.</div>
             </div>
         </div>
     </div>
@@ -465,9 +517,9 @@
                         <i class="fa-solid fa-cubes text-base"></i>
                     </div>
                     <div class="hidden sm:block">
-                        <h1 id="topbarCompanyName" class="text-sm font-black text-slate-900 leading-tight truncate max-w-[210px]">New Trina Company</h1>
+                        <h1 id="topbarCompanyName" class="text-sm font-black text-slate-900 leading-tight truncate max-w-[210px]">Workspace</h1>
                         <span class="text-[10px] font-bold text-blue-600 flex items-center gap-1">
-                                <i class="fa-solid fa-shield-halved text-[9px]"></i> New Trina Company · Multi-Currency ERP
+                                <i class="fa-solid fa-shield-halved text-[9px]"></i> <span id="topbarTenantPlan">Enterprise ERP</span>
                         </span>
                     </div>
                 </button>
@@ -494,6 +546,9 @@
 
             <!-- Quick Actions, Authenticated User & Logout -->
             <div class="flex items-center gap-2.5 shrink-0">
+                <button type="button" id="themeToggleButton" onclick="toggleSaasTheme()" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-bold" title="Toggle light and dark theme">
+                    <i id="themeToggleIcon" class="fa-solid fa-sun"></i><span class="hidden sm:inline">Theme</span>
+                </button>
                 <button type="button" data-permission-module="Sales" data-permission-action="Create" onclick="openCommercialInvoiceModal('Invoice')" class="hidden lg:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition active:scale-95">
                     <i class="fa-solid fa-file-circle-plus"></i>
                     <span>فاتورة جديدة</span>
@@ -505,7 +560,7 @@
                 </button>
 
                 <!-- Global Branch Context Selector -->
-                <div class="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-1.5" title="Branch filter for invoices and reports">
+                <div id="globalBranchContext" class="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-1.5" title="Branch filter for invoices and reports">
                     <i class="fa-solid fa-code-branch text-emerald-700 text-xs"></i>
                     <select id="globalBranchSelect" onchange="setActiveBranch(this.value)" class="bg-transparent text-xs font-extrabold text-emerald-800 outline-none max-w-[165px] cursor-pointer">
                         <option value="">كل الفروع</option>
@@ -810,6 +865,13 @@
         <button type="button" id="nav-forecast" class="side-nav-link" data-permission-module="Finance" data-permission-action="View" onclick="switchSection('forecast')"><i class="fa-solid fa-chart-line"></i> Forecasting</button>
         <button type="button" id="nav-imports" class="side-nav-link" data-admin-only="true" data-permission-module="Security" data-permission-action="Create" onclick="switchSection('imports')"><i class="fa-solid fa-file-import"></i> Data Import & Samples</button>
         <button type="button" id="nav-users" class="side-nav-link" data-admin-only="true" data-permission-module="Security" data-permission-action="View" onclick="switchSection('users')"><i class="fa-solid fa-shield-halved"></i> Security & RBAC</button>
+        <button type="button" id="nav-platform-tenants" class="side-nav-link hidden" data-role-allowed="PlatformSuperAdmin" onclick="switchSection('platform-tenants')"><i class="fa-solid fa-building-shield"></i> Platform Tenants</button>
+        <div id="tenantPlanCard" class="mt-auto rounded-xl border border-slate-700 bg-slate-900/70 p-3 text-white">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Workspace plan</div>
+            <div id="tenantPlanName" class="mt-1 text-sm font-extrabold">Loading plan…</div>
+            <div id="tenantUsageText" class="mt-1 text-[10px] text-slate-400">Usage details load after sign-in.</div>
+            <button type="button" onclick="openSaasBilling()" class="mt-3 w-full rounded-lg bg-sky-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-sky-700">Manage plan</button>
+        </div>
     </aside>
     <main class="flex-1 w-full max-w-[1600px] mx-auto px-4 md:px-6 py-6 space-y-6">
 
@@ -820,8 +882,8 @@
             <!-- Executive Welcome & Quick Actions Strip -->
             <div class="erp-panel rounded-2xl p-5 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
                 <div>
-                    <h2 class="text-xl font-black text-slate-900 flex items-center gap-2">
-                        <i class="fa-solid fa-gauge-high text-blue-600"></i> لوحة القيادة التنفيذية — New Trina Company
+                    <h2 id="dashboardGreeting" class="text-xl font-black text-slate-900 flex items-center gap-2">
+                        <i class="fa-solid fa-gauge-high text-blue-600"></i> Welcome to your workspace
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">ذكاء الأعمال القيادي: صافي المبيعات بالعملة الأساسية (KWD)، الهوامش الربحية، ضريبة القيمة المضافة، وأداء مندوبي المبيعات</p>
                 </div>
@@ -1027,6 +1089,20 @@
                     <div class="mt-3 h-56"><canvas id="financeBreakdownChart"></canvas></div>
                 </div>
             </div>
+        </section>
+
+        <section id="section-platform-tenants" data-role-allowed="PlatformSuperAdmin" class="hidden space-y-6">
+            <header class="erp-panel rounded-2xl p-6">
+                <h2 class="text-xl font-black text-slate-900"><i class="fa-solid fa-building-shield text-sky-500"></i> Platform Tenant Management</h2>
+                <p class="mt-1 text-xs text-slate-500">Review tenant workspaces and suspend or reactivate access.</p>
+            </header>
+            <div class="erp-panel overflow-x-auto rounded-2xl">
+                <table class="w-full text-left text-xs">
+                    <thead><tr><th class="p-3">Workspace</th><th class="p-3">Slug</th><th class="p-3">Plan</th><th class="p-3">Currency</th><th class="p-3">Status</th><th class="p-3">Users</th><th class="p-3">Created</th><th class="p-3">Actions</th></tr></thead>
+                    <tbody id="platformTenantsTableBody"></tbody>
+                </table>
+            </div>
+            <p id="platformTenantsStatus" class="text-xs text-slate-500" aria-live="polite"></p>
         </section>
 
         <!-- ========================================== -->
@@ -2591,6 +2667,19 @@
     </div>
 
     <!-- Application Script Logic -->
+    <div id="saasBillingModal" class="no-print fixed inset-0 z-[70] hidden items-center justify-center bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-labelledby="saasBillingTitle">
+        <div class="erp-panel w-full max-w-lg rounded-2xl p-6">
+            <div class="flex items-start justify-between gap-4">
+                <div>
+                    <h2 id="saasBillingTitle" class="text-lg font-black text-slate-900">Workspace plan</h2>
+                    <p class="mt-1 text-xs text-slate-500">Choose a plan. Payment processing is not configured.</p>
+                </div>
+                <button type="button" onclick="closeSaasBilling()" class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-bold">Close</button>
+            </div>
+            <div id="saasBillingStatus" class="mt-4 text-xs text-slate-500" aria-live="polite"></div>
+            <div id="saasPlanOptions" class="mt-4 grid gap-3"></div>
+        </div>
+    </div>
     <script src="app.js"></script>
 </body>
 </html>

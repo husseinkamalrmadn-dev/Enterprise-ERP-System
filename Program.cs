@@ -2,7 +2,9 @@ using EnterpriseERP.API.Data;
 using EnterpriseERP.API.Services;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using System.Threading.RateLimiting;
 using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -13,6 +15,26 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(connectionString));
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ITenantContext, TenantContext>();
+builder.Services.AddSingleton<IImportJobQueue, ImportJobQueue>();
+builder.Services.AddHostedService<ImportJobWorker>();
+builder.Services.AddExceptionHandler<ApiExceptionHandler>();
+builder.Services.AddProblemDetails();
+builder.Services.AddResponseCompression(options => options.EnableForHttps = true);
+builder.Services.AddRateLimiter(options =>
+{
+    options.AddPolicy("tenant-registration", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(10),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+});
 
 // 1.1 Register Enterprise Core Accounting, Auth & Business Services
 builder.Services.AddScoped<IAccountingService, AccountingService>();
@@ -58,11 +80,15 @@ app.UseForwardedHeaders(new ForwardedHeadersOptions
     ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
 });
 
+app.UseExceptionHandler();
+app.UseResponseCompression();
+
 // Static Files support for wwwroot/index.html
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
 app.UseRouting();
+app.UseRateLimiter();
 
 // Enable Permissive CORS (placed between UseRouting and UseAuthorization / MapControllers)
 app.UseCors(EnterpriseCorsPolicy);
@@ -113,22 +139,31 @@ app.Use(async (context, next) =>
                 {
                     context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
                 }
+                else
+                {
+                    var tenantIsAvailable = await db.Tenants.AsNoTracking()
+                        .AnyAsync(tenant => tenant.TenantId == user.TenantId &&
+                                            tenant.Status != "Suspended" &&
+                                            tenant.Status != "Disabled");
+                    if (!tenantIsAvailable)
+                        context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
+                }
             }
         }
     }
 
     var isApiRequest = context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase);
-    var isLoginRequest = context.Request.Path.StartsWithSegments("/api/auth/login", StringComparison.OrdinalIgnoreCase);
+    var isAnonymousEndpoint = context.GetEndpoint()?.Metadata.GetMetadata<IAllowAnonymous>() != null;
     var isPreflight = HttpMethods.IsOptions(context.Request.Method);
 
-    if (isApiRequest && !isLoginRequest && !isPreflight &&
+    if (isApiRequest && !isAnonymousEndpoint && !isPreflight &&
         context.User?.Identity?.IsAuthenticated != true)
     {
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
         await context.Response.WriteAsJsonAsync(new
         {
             code = "AUTH_REQUIRED",
-            message = "يجب تسجيل الدخول أولاً أو أن الجلسة قد انتهت. يرجى تسجيل الدخول مرة أخرى."
+            message = "Authentication is required or the session has expired. Please sign in again."
         });
         return;
     }
@@ -147,15 +182,27 @@ using (var scope = app.Services.CreateScope())
     try
     {
         var context = services.GetRequiredService<AppDbContext>();
-        // Ensure pending migrations are applied
-        context.Database.Migrate();
-        // Seed foundational enterprise data if tables exist and are empty
-        DbSeeder.SeedAsync(context).GetAwaiter().GetResult();
+        await context.Database.MigrateAsync();
+        var tenantContext = services.GetRequiredService<ITenantContext>();
+        if (app.Environment.IsDevelopment())
+        {
+            tenantContext.SetTenantId(1);
+            await DbSeeder.SeedAsync(context);
+            context.ChangeTracker.Clear();
+            tenantContext.SetTenantId(3);
+            await DbSeeder.SeedAsync(context);
+            context.ChangeTracker.Clear();
+        }
+        await PlatformAdminSeeder.SeedFromEnvironmentAsync(
+            context,
+            tenantContext,
+            services.GetRequiredService<IPasswordHasher<AppUser>>());
     }
     catch (Exception ex)
     {
         var logger = services.GetRequiredService<ILogger<Program>>();
-        logger.LogWarning(ex, "Note: Seeding deferred or database error encountered during startup.");
+        logger.LogCritical(ex, "Database migration or tenant provisioning failed; application startup cannot continue.");
+        throw;
     }
 }
 

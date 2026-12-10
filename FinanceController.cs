@@ -498,6 +498,17 @@ namespace EnterpriseERP.API.Controllers
             [FromQuery] int forecastMonths = 3,
             [FromQuery] int? branchId = null)
         {
+            var forecastingEnabled = await _context.Tenants
+                .Where(tenant => tenant.TenantId == _context.TenantScopeId)
+                .Select(tenant => tenant.SubscriptionPlan!.IncludesForecasting)
+                .FirstOrDefaultAsync();
+            if (!forecastingEnabled)
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    code = "PLAN_FEATURE_UNAVAILABLE",
+                    message = "Financial forecasting is not included in the current workspace plan."
+                });
+
             if (historyMonths < 1 || historyMonths > 36 ||
                 forecastMonths < 1 || forecastMonths > 12)
             {
