@@ -144,7 +144,8 @@ app.Use(async (context, next) =>
                     var tenantIsAvailable = await db.Tenants.AsNoTracking()
                         .AnyAsync(tenant => tenant.TenantId == user.TenantId &&
                                             tenant.Status != "Suspended" &&
-                                            tenant.Status != "Disabled");
+                                            tenant.Status != "Disabled" &&
+                                            !(tenant.Status == "Trial" && tenant.TrialEndsAt.HasValue && tenant.TrialEndsAt.Value <= DateTime.UtcNow));
                     if (!tenantIsAvailable)
                         context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
                 }

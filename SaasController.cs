@@ -258,12 +258,11 @@ public sealed class SaasController : ControllerBase
         var status = request.Status.Trim();
         if (status is not ("Active" or "Suspended"))
             return BadRequest(new { message = "Status must be Active or Suspended." });
-        if (tenantId == 2 && status == "Suspended")
-            return BadRequest(new { message = "The platform tenant cannot be suspended." });
-
         var tenant = await _context.Tenants.FirstOrDefaultAsync(item => item.TenantId == tenantId, cancellationToken);
         if (tenant == null)
             return NotFound(new { message = "Workspace not found." });
+        if (tenant.Slug == "platform" && status == "Suspended")
+            return BadRequest(new { message = "The platform tenant cannot be suspended." });
 
         tenant.Status = status;
         tenant.UpdatedAt = DateTime.UtcNow;

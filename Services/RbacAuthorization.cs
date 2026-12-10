@@ -272,7 +272,7 @@ namespace EnterpriseERP.API.Services
                 context.Result = new ObjectResult(new
                 {
                     code = "AUTH_REQUIRED",
-                    message = "يجب تسجيل الدخول أولاً للوصول إلى هذا الإجراء."
+                    message = "Sign-in is required to access this action."
                 })
                 {
                     StatusCode = StatusCodes.Status401Unauthorized
@@ -314,7 +314,7 @@ namespace EnterpriseERP.API.Services
                 context.Result = new ObjectResult(new
                 {
                     code = "FORBIDDEN_ROLE",
-                    message = $"غير مصرح للدور '{role}' بتنفيذ الإجراء '{permissionAction}' في وحدة '{module ?? controller ?? "النظام"}'.",
+                    message = $"Role '{role}' is not allowed to perform '{permissionAction}' in module '{module ?? controller ?? "system"}'.",
                     activeRole = role,
                     module,
                     action = permissionAction

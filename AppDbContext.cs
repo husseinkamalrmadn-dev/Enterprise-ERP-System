@@ -792,7 +792,10 @@ namespace EnterpriseERP.API.Data
             var addedUsers = ChangeTracker.Entries<AppUser>().Count(entry => entry.State == EntityState.Added);
             var addedBranches = ChangeTracker.Entries<Branch>().Count(entry => entry.State == EntityState.Added);
             var addedWarehouses = ChangeTracker.Entries<Warehouse>().Count(entry => entry.State == EntityState.Added);
-            if (addedUsers + addedBranches + addedWarehouses == 0)
+            var hasRelevantChanges = ChangeTracker.Entries<ITenantOwned>().Any(entry =>
+                entry.State is EntityState.Added or EntityState.Modified
+                && entry.Entity is not ImportJob and not ImportJobRowResult);
+            if (addedUsers + addedBranches + addedWarehouses == 0 && !hasRelevantChanges)
                 return;
 
             var tenantPlan = await Tenants.AsNoTracking()
@@ -800,6 +803,7 @@ namespace EnterpriseERP.API.Data
                 .Select(tenant => new
                 {
                     tenant.Status,
+                    tenant.TrialEndsAt,
                     tenant.SubscriptionPlan!.MaxUsers,
                     tenant.SubscriptionPlan.MaxBranches,
                     tenant.SubscriptionPlan.MaxWarehouses
@@ -809,6 +813,8 @@ namespace EnterpriseERP.API.Data
                 throw new InvalidOperationException("The tenant context does not identify an existing workspace.");
             if (tenantPlan.Status is "Suspended" or "Disabled")
                 throw new TenantQuotaExceededException("TENANT_SUSPENDED", "This workspace is suspended.");
+            if (tenantPlan.Status == "Trial" && tenantPlan.TrialEndsAt.HasValue && tenantPlan.TrialEndsAt.Value <= DateTime.UtcNow)
+                throw new TenantQuotaExceededException("TRIAL_EXPIRED", "This workspace trial has expired. Choose a plan to continue.");
 
             if (addedUsers > 0 && await AppUsers.CountAsync(cancellationToken) + addedUsers > tenantPlan.MaxUsers)
                 throw new TenantQuotaExceededException("USER_QUOTA_EXCEEDED", "The workspace user limit has been reached.");

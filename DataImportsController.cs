@@ -179,7 +179,7 @@ namespace EnterpriseERP.API.Controllers
             {
                 var branch = await _context.Branches.AsNoTracking()
                     .AnyAsync(item => item.BranchID == request.BranchID.Value && item.IsActive);
-                if (!branch) return BadRequest(new { message = "الفرع المحدد غير موجود أو غير نشط." });
+                if (!branch) return BadRequest(new { message = "The selected branch does not exist or is inactive." });
                 Request.Headers[ErpBranch.HeaderName] = request.BranchID.Value.ToString();
             }
             else
@@ -191,9 +191,9 @@ namespace EnterpriseERP.API.Controllers
             {
                 var warehouse = await _context.Warehouses.AsNoTracking()
                     .FirstOrDefaultAsync(item => item.WarehouseID == request.WarehouseID.Value);
-                if (warehouse == null) return BadRequest(new { message = "المستودع المحدد غير موجود." });
+                if (warehouse == null) return BadRequest(new { message = "The selected warehouse does not exist." });
                 if (request.BranchID.HasValue && warehouse.BranchID != request.BranchID)
-                    return BadRequest(new { message = "المستودع لا يتبع الفرع المحدد." });
+                    return BadRequest(new { message = "The selected warehouse does not belong to the selected branch." });
             }
 
             var results = new List<DataImportRowResult>(request.Rows.Count);
@@ -212,7 +212,7 @@ namespace EnterpriseERP.API.Controllers
 
                     await ImportRowAsync(request, row);
                     imported++;
-                    results.Add(new DataImportRowResult(index + 1, true, "تم الاستيراد."));
+                        results.Add(new DataImportRowResult(index + 1, true, "Imported."));
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
@@ -239,47 +239,47 @@ namespace EnterpriseERP.API.Controllers
             if (request.Rows == null || request.Rows.Count == 0 || request.Rows.Count > maxRows)
                 return BadRequest(new { message = $"Rows must contain between 1 and {maxRows:N0} records." });
             if (request.BatchSize < 1 || request.BatchSize > 100)
-                return BadRequest(new { message = "حجم الدفعة يجب أن يكون من 1 إلى 100." });
+                return BadRequest(new { message = "Batch size must be from 1 to 100." });
             if (enforceBatchLimit && request.Rows.Count > request.BatchSize)
-                return BadRequest(new { message = "عدد الصفوف يتجاوز حجم الدفعة المحدد." });
+                return BadRequest(new { message = "The row count exceeds the batch size." });
             if (!new[] { "Products", "ProductPrices", "StockMovements", "Invoices" }
                     .Contains(request.Entity, StringComparer.OrdinalIgnoreCase))
-                return BadRequest(new { message = "الكيان غير مدعوم. الكيانات: Products, ProductPrices, StockMovements, Invoices." });
+                return BadRequest(new { message = "Unsupported entity. Supported entities: Products, ProductPrices, StockMovements, Invoices." });
             return null;
         }
 
         private async Task<string?> ValidateRowAsync(DataImportBatchRequest request, JsonElement row)
         {
             if (row.ValueKind != JsonValueKind.Object)
-                return "يجب أن يكون الصف كائناً بصيغة JSON.";
+                return "The row must be a JSON object.";
 
             if (request.Entity.Equals("Products", StringComparison.OrdinalIgnoreCase))
             {
                 var product = Deserialize<Product>(row);
                 if (string.IsNullOrWhiteSpace(product.SKU) || string.IsNullOrWhiteSpace(product.ProductName))
-                    return "رمز الصنف SKU واسم المنتج مطلوبان.";
+                    return "SKU and product name are required.";
                 if (product.StockQuantity != 0)
-                    return "لا تستورد كمية الرصيد ضمن ملف المنتجات؛ استخدم كيان حركات المخزون لتسجيل الرصيد الافتتاحي.";
+                    return "Do not import on-hand quantity in the product file; use StockMovements for opening balances.";
                 if (await _context.Products.AnyAsync(item => item.SKU == product.SKU))
-                    return $"رمز الصنف '{product.SKU}' موجود مسبقاً.";
+                    return $"SKU '{product.SKU}' already exists.";
             }
             else if (request.Entity.Equals("ProductPrices", StringComparison.OrdinalIgnoreCase))
             {
                 var price = Deserialize<ProductPriceRequest>(row);
                 if (price.ProductID <= 0 || price.UnitPrice < 0 || string.IsNullOrWhiteSpace(price.PriceTier))
-                    return "معرف الصنف ودرجة السعر وسعر الوحدة مطلوبة ويجب أن يكون السعر غير سالب.";
+                    return "Product ID, price tier, and a non-negative unit price are required.";
                 if (!await _context.Products.AnyAsync(item => item.ProductID == price.ProductID && item.IsActive))
-                    return $"الصنف #{price.ProductID} غير موجود أو غير نشط.";
+                    return $"Product #{price.ProductID} does not exist or is inactive.";
             }
             else if (request.Entity.Equals("StockMovements", StringComparison.OrdinalIgnoreCase))
             {
                 var movement = Deserialize<ImportStockMovementRow>(row);
                 if (movement.ProductID <= 0 || movement.Quantity <= 0)
-                    return "معرف الصنف والكمية الموجبة مطلوبان.";
+                    return "Product ID and a positive quantity are required.";
                 if (!await _context.Products.AnyAsync(item => item.ProductID == movement.ProductID && item.IsActive))
-                    return $"الصنف #{movement.ProductID} غير موجود أو غير نشط.";
+                    return $"Product #{movement.ProductID} does not exist or is inactive.";
                 if (!new[] { "StockIn", "StockOut", "Transfer" }.Contains(movement.MovementType, StringComparer.OrdinalIgnoreCase))
-                    return "نوع الحركة يجب أن يكون StockIn أو StockOut أو Transfer.";
+                    return "Movement type must be StockIn, StockOut, or Transfer.";
                 var stockIn = movement.MovementType.Equals("StockIn", StringComparison.OrdinalIgnoreCase);
                 var stockOut = movement.MovementType.Equals("StockOut", StringComparison.OrdinalIgnoreCase);
                 var source = movement.SourceWarehouseID ?? (stockOut ? request.WarehouseID : null);
@@ -287,7 +287,7 @@ namespace EnterpriseERP.API.Controllers
                 if ((stockIn && (!destination.HasValue || source.HasValue)) ||
                     (stockOut && (!source.HasValue || destination.HasValue)) ||
                     (!stockIn && !stockOut && (!source.HasValue || !destination.HasValue || source == destination)))
-                    return "حدد مستودعات المصدر والوجهة بما يتوافق مع نوع الحركة.";
+                    return "Specify source and destination warehouses matching the movement type.";
 
                 if (!request.AffectStock)
                 {
@@ -301,7 +301,7 @@ namespace EnterpriseERP.API.Controllers
                         warehouse.BranchID.HasValue &&
                         _context.Branches.Any(branch => branch.BranchID == warehouse.BranchID && branch.IsActive));
                     if (validWarehouseCount != warehouseIds.Count)
-                        return "يحتوي الصف التاريخي على مستودع غير موجود أو غير مرتبط بفرع نشط.";
+                        return "This historical row references a warehouse that does not exist or is not linked to an active branch.";
                     return null;
                 }
             }
@@ -309,17 +309,17 @@ namespace EnterpriseERP.API.Controllers
             {
                 var invoice = Deserialize<CreateInvoiceDto>(row);
                 if (invoice.CustomerID <= 0 || invoice.Items == null || invoice.Items.Count == 0)
-                    return "معرف العميل وبند فاتورة واحد على الأقل مطلوبان.";
+                    return "Customer ID and at least one invoice line are required.";
                 invoice.BranchID ??= request.BranchID;
                 if (invoice.WarehouseID <= 0 && request.WarehouseID.HasValue) invoice.WarehouseID = request.WarehouseID.Value;
                 if (invoice.WarehouseID <= 0)
-                    return "يجب تحديد مستودع للفاتورة.";
+                    return "An invoice warehouse is required.";
                 var warehouse = await _context.Warehouses.AsNoTracking()
                     .FirstOrDefaultAsync(item => item.WarehouseID == invoice.WarehouseID);
                 if (warehouse == null || !warehouse.BranchID.HasValue)
-                    return "المستودع غير موجود أو غير مرتبط بفرع.";
+                    return "The warehouse does not exist or is not linked to a branch.";
                 if (invoice.BranchID.HasValue && warehouse.BranchID != invoice.BranchID)
-                    return "المستودع لا يتبع الفرع المحدد.";
+                    return "The selected warehouse does not belong to the selected branch.";
             }
 
             return null;
@@ -366,8 +366,8 @@ namespace EnterpriseERP.API.Controllers
                         Quantity = imported.Quantity,
                         Reference = imported.Reference,
                         Reason = string.IsNullOrWhiteSpace(imported.Reason)
-                            ? "استيراد تاريخي — دون تغيير الرصيد الحالي"
-                            : $"{imported.Reason} (استيراد تاريخي — دون تغيير الرصيد الحالي)",
+                            ? "Historical import — no change to current on-hand balance"
+                            : $"{imported.Reason} (historical import — no change to current on-hand balance)",
                         CreatedAt = imported.CreatedAt ?? DateTime.Now,
                         CreatedBy = ErpRoles.ResolveActorName(HttpContext)
                     };
@@ -415,7 +415,7 @@ namespace EnterpriseERP.API.Controllers
         }
 
         private static T Deserialize<T>(JsonElement row) =>
-            row.Deserialize<T>(JsonOptions) ?? throw new InvalidOperationException("تعذر قراءة بيانات الصف.");
+            row.Deserialize<T>(JsonOptions) ?? throw new InvalidOperationException("Could not read the row data.");
 
         private static void EnsureSuccess(IActionResult? result)
         {
@@ -427,15 +427,15 @@ namespace EnterpriseERP.API.Controllers
                 var message = value == null ? null : JsonSerializer.SerializeToElement(value).TryGetProperty("message", out var messageProperty)
                     ? messageProperty.GetString()
                     : null;
-                throw new InvalidOperationException(message ?? $"رفضت واجهة الأعمال الصف (HTTP {statusCode.Value}).");
+                    throw new InvalidOperationException(message ?? $"The business endpoint rejected this row (HTTP {statusCode.Value}).");
             }
         }
 
         private static string GetSafeRowError(Exception exception) => exception switch
         {
             InvalidOperationException => exception.Message,
-            JsonException => "تنسيق بيانات الصف غير صالح أو لا يطابق الكيان المحدد.",
-            _ => "تعذر حفظ الصف بسبب تعارض بيانات أو قيد في قاعدة البيانات. تحقق من المراجع والقيم ثم أعد المحاولة."
+            JsonException => "The row data is invalid or does not match the selected entity.",
+            _ => "The row could not be saved because of a data conflict or database constraint. Check references and values, then retry."
         };
     }
 

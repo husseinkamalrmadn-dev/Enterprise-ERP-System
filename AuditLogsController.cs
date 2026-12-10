@@ -19,14 +19,18 @@ namespace EnterpriseERP.API.Controllers
 
         // 1. GET: api/AuditLogs
         [HttpGet]
-        public async Task<ActionResult<IEnumerable<AuditLog>>> GetAuditLogs(
+        public async Task<IActionResult> GetAuditLogs(
             [FromQuery] DateTime? startDate = null,
             [FromQuery] DateTime? endDate = null,
             [FromQuery] string? action = null,
             [FromQuery] string? entityName = null,
             [FromQuery] string? search = null,
-            [FromQuery] int limit = 200)
+            [FromQuery] int limit = 200,
+            CancellationToken cancellationToken = default)
         {
+            var planGate = await EnsureAuditLogsIncludedAsync(cancellationToken);
+            if (planGate != null) return planGate;
+
             var query = _context.AuditLogs.AsNoTracking().AsQueryable();
 
             if (startDate.HasValue)
@@ -55,7 +59,7 @@ namespace EnterpriseERP.API.Controllers
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var s = search.Trim().ToLower();
-                query = query.Where(l => 
+                query = query.Where(l =>
                     (l.Details != null && l.Details.ToLower().Contains(s)) ||
                     l.PerformedBy.ToLower().Contains(s) ||
                     l.EntityID.ToLower().Contains(s) ||
@@ -68,16 +72,19 @@ namespace EnterpriseERP.API.Controllers
                 limit = 200;
             }
 
-            return await query.OrderByDescending(l => l.Timestamp).Take(limit).ToListAsync();
+            return Ok(await query.OrderByDescending(l => l.Timestamp).Take(limit).ToListAsync(cancellationToken));
         }
 
         // 2. GET: api/AuditLogs/Stats
         [HttpGet("Stats")]
-        public async Task<ActionResult<object>> GetAuditStats()
+        public async Task<IActionResult> GetAuditStats(CancellationToken cancellationToken = default)
         {
-            var totalCount = await _context.AuditLogs.CountAsync();
+            var planGate = await EnsureAuditLogsIncludedAsync(cancellationToken);
+            if (planGate != null) return planGate;
+
+            var totalCount = await _context.AuditLogs.CountAsync(cancellationToken);
             var today = DateTime.Today;
-            var todayCount = await _context.AuditLogs.CountAsync(l => l.Timestamp >= today);
+            var todayCount = await _context.AuditLogs.CountAsync(l => l.Timestamp >= today, cancellationToken);
 
             var actionsBreakdown = await _context.AuditLogs
                 .GroupBy(l => l.Action)
@@ -94,21 +101,41 @@ namespace EnterpriseERP.API.Controllers
 
         // 3. GET: api/AuditLogs/Entity/Invoice/5
         [HttpGet("Entity/{entityName}/{entityId}")]
-        public async Task<ActionResult<IEnumerable<AuditLog>>> GetEntityAuditHistory(string entityName, string entityId)
+        public async Task<IActionResult> GetEntityAuditHistory(string entityName, string entityId, CancellationToken cancellationToken = default)
         {
+            var planGate = await EnsureAuditLogsIncludedAsync(cancellationToken);
+            if (planGate != null) return planGate;
+
             if (string.IsNullOrWhiteSpace(entityName) || string.IsNullOrWhiteSpace(entityId))
             {
-                return BadRequest(new { message = "اسم الكيان والمعرف مطلوبان." });
+                return BadRequest(new { message = "Entity name and ID are required." });
             }
 
             var e = entityName.Trim().ToLower();
             var id = entityId.Trim();
 
-            return await _context.AuditLogs
+            return Ok(await _context.AuditLogs
                 .AsNoTracking()
                 .Where(l => l.EntityName.ToLower() == e && l.EntityID == id)
                 .OrderByDescending(l => l.Timestamp)
-                .ToListAsync();
+                .ToListAsync(cancellationToken));
+        }
+
+        private async Task<IActionResult?> EnsureAuditLogsIncludedAsync(CancellationToken cancellationToken)
+        {
+            var included = await _context.Tenants.AsNoTracking()
+                .Where(tenant => tenant.TenantId == _context.TenantScopeId)
+                .Select(tenant => tenant.SubscriptionPlan!.IncludesAuditLogs)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (!included)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    code = "PLAN_FEATURE_UNAVAILABLE",
+                    message = "Audit logs are not included in the current workspace plan."
+                });
+            }
+            return null;
         }
     }
 }

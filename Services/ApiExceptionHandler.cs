@@ -23,7 +23,7 @@ public sealed class ApiExceptionHandler : IExceptionHandler
 
         var (status, code, title) = exception switch
         {
-            TenantQuotaExceededException quota when quota.Code == "TENANT_SUSPENDED" =>
+            TenantQuotaExceededException quota when quota.Code is "TENANT_SUSPENDED" or "TRIAL_EXPIRED" =>
                 (StatusCodes.Status403Forbidden, quota.Code, quota.Message),
             TenantQuotaExceededException quota =>
                 (StatusCodes.Status409Conflict, quota.Code, quota.Message),

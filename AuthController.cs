@@ -38,7 +38,7 @@ namespace EnterpriseERP.API.Controllers
         {
             if (request == null || string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.Password))
             {
-                return BadRequest(new { message = "اسم المستخدم وكلمة المرور مطلوبان." });
+                return BadRequest(new { message = "Username and password are required." });
             }
 
             var normalizedLogin = request.Username.Trim().ToLowerInvariant();
@@ -72,14 +72,14 @@ namespace EnterpriseERP.API.Controllers
 
             if (user == null)
             {
-                return Unauthorized(new { message = "بيانات الدخول غير صحيحة." });
+                return Unauthorized(new { message = "Invalid username or password." });
             }
 
             _tenantContext.SetTenantId(user.TenantId);
 
             if (!user.IsActive)
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new { message = "هذا الحساب معطل. يرجى التواصل مع مدير النظام." });
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "This account is disabled. Contact your system administrator." });
             }
 
             PasswordVerificationResult verifyResult;
@@ -92,12 +92,33 @@ namespace EnterpriseERP.API.Controllers
             catch (FormatException ex)
             {
                 _logger.LogError(ex, "Invalid password hash for user {UserId}", user.Id);
-                return Unauthorized(new { message = "بيانات الدخول غير صحيحة." });
+                return Unauthorized(new { message = "Invalid username or password." });
             }
 
             if (verifyResult == PasswordVerificationResult.Failed)
             {
-                return Unauthorized(new { message = "بيانات الدخول غير صحيحة." });
+                return Unauthorized(new { message = "Invalid username or password." });
+            }
+
+            var loginTenant = await _context.Tenants.AsNoTracking()
+                .Where(tenant => tenant.TenantId == user.TenantId)
+                .Select(tenant => new { tenant.Status, tenant.TrialEndsAt })
+                .FirstOrDefaultAsync();
+            if (loginTenant == null || loginTenant.Status is "Suspended" or "Disabled")
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    code = "TENANT_SUSPENDED",
+                    message = "This workspace is suspended. Contact the platform administrator."
+                });
+            }
+            if (loginTenant.Status == "Trial" && loginTenant.TrialEndsAt.HasValue && loginTenant.TrialEndsAt.Value <= DateTime.UtcNow)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    code = "TRIAL_EXPIRED",
+                    message = "This workspace trial has expired. An administrator can choose a subscription plan to continue."
+                });
             }
 
             if (verifyResult == PasswordVerificationResult.SuccessRehashNeeded)
@@ -117,7 +138,7 @@ namespace EnterpriseERP.API.Controllers
                 "LOGIN",
                 "AppUser",
                 user.Id.ToString(),
-                $"تسجيل دخول ناجح للمستخدم {user.Username} ({user.Role})",
+                $"Successful sign-in for {user.Username} ({user.Role})",
                 user.FullName
             );
 
@@ -156,13 +177,13 @@ namespace EnterpriseERP.API.Controllers
             var userId = ErpRoles.ResolveUserId(HttpContext);
             if (!userId.HasValue)
             {
-                return Unauthorized(new { code = "AUTH_REQUIRED", message = "جلسة الدخول غير صالحة. يرجى تسجيل الدخول مرة أخرى." });
+                return Unauthorized(new { code = "AUTH_REQUIRED", message = "Your session is invalid. Please sign in again." });
             }
 
             var user = await _context.AppUsers.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value);
             if (user == null || !user.IsActive)
             {
-                return Unauthorized(new { code = "ACCOUNT_INACTIVE", message = "الحساب غير موجود أو معطل." });
+                return Unauthorized(new { code = "ACCOUNT_INACTIVE", message = "This account does not exist or is disabled." });
             }
 
             return Ok(new
