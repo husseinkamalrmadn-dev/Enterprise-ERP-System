@@ -46,15 +46,22 @@ namespace EnterpriseERP.API.Controllers
             if (!string.IsNullOrWhiteSpace(request.TenantSlug))
             {
                 var tenantSlug = request.TenantSlug.Trim().ToLowerInvariant();
-                requestedTenantId = await _context.Tenants
+                var slugTenant = await _context.Tenants
                     .AsNoTracking()
-                    .Where(tenant => tenant.Slug.ToLower() == tenantSlug &&
-                                     tenant.Status != "Suspended" &&
-                                     tenant.Status != "Disabled")
-                    .Select(tenant => (int?)tenant.TenantId)
+                    .Where(tenant => tenant.Slug.ToLower() == tenantSlug)
+                    .Select(tenant => new { tenant.TenantId, tenant.Status })
                     .FirstOrDefaultAsync();
-                if (!requestedTenantId.HasValue)
+                if (slugTenant == null)
                     return Unauthorized(new { message = "Workspace not found or inactive." });
+                if (slugTenant.Status is "Suspended" or "Disabled")
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    {
+                        code = "TENANT_SUSPENDED",
+                        message = "This workspace is suspended. Contact the platform administrator."
+                    });
+                }
+                requestedTenantId = slugTenant.TenantId;
             }
 
             var userQuery = _context.AppUsers

@@ -875,7 +875,7 @@ async function handleLoginSubmit(event) {
 
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.token) {
-            throw new Error(data.message || 'بيانات الدخول غير صحيحة أو تعذر الاتصال بالخادم.');
+            throw new Error(translateEnglishText(data.message) || 'Invalid username or password, or the server could not be reached.');
         }
 
         applySession({
@@ -901,7 +901,7 @@ async function handleLoginSubmit(event) {
         switchSection('dashboard');
     } catch (error) {
         if (errorBox && errorText) {
-            errorText.textContent = error.message || 'تعذر تسجيل الدخول. تحقق من بيانات الدخول.';
+            errorText.textContent = error.message || 'Could not sign in. Check your credentials and try again.';
             errorBox.classList.remove('hidden');
             errorBox.classList.add('flex');
         }
@@ -955,8 +955,8 @@ async function registerTenant(event) {
                 currencyCode: document.getElementById('signupCurrency').value
             })
         });
+        if (!response.ok) throw new Error(await getApiErrorMessage(response, `Workspace signup failed (HTTP ${response.status}).`));
         const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.message || `Workspace signup failed (HTTP ${response.status}).`);
         document.getElementById('loginUsername').value = document.getElementById('signupEmail').value.trim();
         document.getElementById('loginPassword').value = document.getElementById('signupPassword').value;
         document.getElementById('loginTenantSlug').value = result.slug || '';
@@ -983,8 +983,9 @@ async function loadTenantProfile() {
     const usage = currentTenant.usage || {};
     const plan = currentTenant.plan || {};
     const usageText = document.getElementById('tenantUsageText');
+    const quota = value => value === null || value === undefined || Number(value) >= 2147483647 ? 'Unlimited' : Number(value).toLocaleString('en-US');
     if (usageText) usageText.textContent =
-        `${usage.users || 0}/${plan.maxUsers ?? '∞'} users · ${usage.branches || 0}/${plan.maxBranches ?? '∞'} branches`;
+        `${usage.users || 0}/${quota(plan.maxUsers)} users · ${usage.branches || 0}/${quota(plan.maxBranches)} branches · ${usage.warehouses || 0}/${quota(plan.maxWarehouses)} warehouses`;
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
         ...readStoredSession(),
         tenant: {
@@ -1125,10 +1126,10 @@ async function initializeDevDemoLogins() {
 
 function logoutUser() {
     clearSession(false);
-    showLoginScreen('تم تسجيل الخروج بنجاح.');
+    showLoginScreen('You have been signed out successfully.');
     const usernameInput = document.getElementById('loginUsername');
     if (usernameInput) usernameInput.value = '';
-    showToast('تم تسجيل الخروج', 'success');
+    showToast('Signed out', 'success');
 }
 
 async function restoreSession() {
@@ -2873,7 +2874,7 @@ async function previewCommercialInvoice(id) {
         renderPrintPreview();
         document.getElementById('invoicePrintModal').classList.remove('hidden');
     } catch (e) {
-        showToast("تعذر تحميل بيانات الفاتورة للطباعة", "error");
+        showToast("Could not load the invoice for printing.", "error");
     }
 }
 
@@ -3059,7 +3060,7 @@ async function openCustomerCreditModal(custId) {
         const ptext = document.getElementById('ccmProgressText');
         const pct = Math.min(100, Math.max(0, cs.creditUsagePercent));
         pbar.style.width = `${pct}%`;
-        ptext.innerText = `${cs.creditUsagePercent}% من الحد الائتماني مستخدم`;
+        ptext.innerText = `${cs.creditUsagePercent}% of the credit limit used`;
 
         if (cs.creditUsagePercent >= 100) {
             pbar.className = 'bg-rose-500 h-2.5 rounded-full';
@@ -3071,7 +3072,7 @@ async function openCustomerCreditModal(custId) {
 
         document.getElementById('customerCreditModal').classList.remove('hidden');
     } catch (e) {
-        showToast("تعذر جلب الموقف الائتماني للعميل", "error");
+        showToast("Could not load the customer credit status.", "error");
     }
 }
 
@@ -5249,23 +5250,23 @@ function exportCurrentStatementToCSV() {
     if (statementSubTab === 'is' && lastIncomeStatement) {
         const data = lastIncomeStatement;
         const rows = [];
-        (data.revenues || []).forEach(r => rows.push(['إيراد', r.accountCode, r.accountName, r.amount]));
-        (data.costOfGoodsSold || []).forEach(r => rows.push(['تكلفة البضاعة المباعة', r.accountCode, r.accountName, r.amount]));
-        (data.operatingExpenses || []).forEach(r => rows.push(['مصروف تشغيلي', r.accountCode, r.accountName, r.amount]));
-        rows.push(['الإجمالي', '', 'صافي الدخل', data.netIncome]);
-        exportToCsv('قائمة_الدخل', ['القسم', 'كود الحساب', 'اسم الحساب', 'المبلغ'], rows);
+        (data.revenues || []).forEach(r => rows.push(['Revenue', r.accountCode, r.accountName, r.amount]));
+        (data.costOfGoodsSold || []).forEach(r => rows.push(['Cost of Goods Sold', r.accountCode, r.accountName, r.amount]));
+        (data.operatingExpenses || []).forEach(r => rows.push(['Operating Expense', r.accountCode, r.accountName, r.amount]));
+        rows.push(['Total', '', 'Net Income', data.netIncome]);
+        exportToCsv('Income_Statement', ['Section', 'Account Code', 'Account Name', 'Amount'], rows);
         return;
     }
 
     if (statementSubTab === 'bs' && lastBalanceSheet) {
         const data = lastBalanceSheet;
         const rows = [];
-        (data.assets || []).forEach(r => rows.push(['الأصول', r.accountCode, r.accountName, r.amount]));
-        (data.liabilities || []).forEach(r => rows.push(['الالتزامات', r.accountCode, r.accountName, r.amount]));
-        (data.equity || []).forEach(r => rows.push(['حقوق الملكية', r.accountCode, r.accountName, r.amount]));
-        rows.push(['الإجمالي', '', 'إجمالي الأصول', data.totalAssets]);
-        rows.push(['الإجمالي', '', 'إجمالي الالتزامات وحقوق الملكية', data.totalLiabilitiesAndEquity]);
-        exportToCsv('الميزانية_العمومية', ['القسم', 'كود الحساب', 'اسم الحساب', 'المبلغ'], rows);
+        (data.assets || []).forEach(r => rows.push(['Assets', r.accountCode, r.accountName, r.amount]));
+        (data.liabilities || []).forEach(r => rows.push(['Liabilities', r.accountCode, r.accountName, r.amount]));
+        (data.equity || []).forEach(r => rows.push(['Equity', r.accountCode, r.accountName, r.amount]));
+        rows.push(['Total', '', 'Total Assets', data.totalAssets]);
+        rows.push(['Total', '', 'Total Liabilities and Equity', data.totalLiabilitiesAndEquity]);
+        exportToCsv('Balance_Sheet', ['Section', 'Account Code', 'Account Name', 'Amount'], rows);
     }
 }
 
@@ -5274,7 +5275,7 @@ function printFinancialStatement() {
 }
 
 function exportJournalEntriesToCSV() {
-    const headers = ['رقم القيد', 'التاريخ', 'البيان', 'النوع', 'المبلغ', 'الحالة', 'المرجع'];
+    const headers = ['Entry Number', 'Date', 'Description', 'Type', 'Amount', 'Status', 'Reference'];
     const rows = globalJournalEntries.map(entry => [
         entry.entryNumber || entry.entryID,
         entry.transactionDate ? String(entry.transactionDate).slice(0, 10) : '',
@@ -5284,17 +5285,17 @@ function exportJournalEntriesToCSV() {
         entry.status,
         entry.referenceNumber || ''
     ]);
-    exportToCsv('دفتر_اليومية', headers, rows);
+    exportToCsv('Journal_Ledger', headers, rows);
 }
 
 function exportAuditLogsToCSV() {
-    const headers = ['#', 'الإجراء', 'الكيان', 'المعرّف', 'التاريخ', 'المنفذ', 'التفاصيل'];
+    const headers = ['#', 'Action', 'Entity', 'ID', 'Date', 'Performed By', 'Details'];
     const rows = globalAuditLogs.map(log => [
         log.logID, log.action, log.entityName, log.entityID,
         log.timestamp ? new Date(log.timestamp).toLocaleString('en-US') : '',
         log.performedBy, log.details || ''
     ]);
-    exportToCsv('سجل_التدقيق', headers, rows);
+    exportToCsv('Audit_Log', headers, rows);
 }
 
 function printCurrentInvoice() {
@@ -5345,7 +5346,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         const startButton = document.getElementById('btnStartDataImport');
         if (startButton) startButton.disabled = true;
         const status = document.getElementById('importStatus');
-        if (status) status.textContent = 'تغيّرت إعدادات الاستيراد؛ أعد المعاينة قبل البدء.';
+        if (status) status.textContent = 'Import settings changed. Preview the file again before importing.';
     };
     ['importEntity', 'importBranchId', 'importWarehouseId', 'importBatchSize', 'importCsvFile', 'importAffectStock']
         .forEach(id => document.getElementById(id)?.addEventListener('change', invalidateImportPreview));
