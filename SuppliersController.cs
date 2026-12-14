@@ -7,6 +7,7 @@ namespace EnterpriseERP.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Warehouse)]
     public class SuppliersController : ControllerBase
     {
         private readonly AppDbContext _context;
@@ -55,6 +56,7 @@ namespace EnterpriseERP.API.Controllers
 
         // 3. POST: api/Suppliers
         [HttpPost]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Warehouse)]
         public async Task<ActionResult<Supplier>> PostSupplier(Supplier supplier)
         {
             if (!ModelState.IsValid)
@@ -88,6 +90,7 @@ namespace EnterpriseERP.API.Controllers
 
         // 4. PUT: api/Suppliers/5 - Safe scalar update using SetValues()
         [HttpPut("{id:int}")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Warehouse)]
         public async Task<IActionResult> PutSupplier(int id, Supplier supplier)
         {
             if (id <= 0)
@@ -128,6 +131,7 @@ namespace EnterpriseERP.API.Controllers
 
         // 5. DELETE: api/Suppliers/5
         [HttpDelete("{id:int}")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
         public async Task<IActionResult> DeleteSupplier(int id)
         {
             if (id <= 0)

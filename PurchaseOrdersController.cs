@@ -2,18 +2,27 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using EnterpriseERP.API.Data;
 using EnterpriseERP.API.Services;
+using System.Data;
 
 namespace EnterpriseERP.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Warehouse)]
     public class PurchaseOrdersController : ControllerBase
     {
         private readonly AppDbContext _context;
+        private readonly IAccountingService _accountingService;
+        private readonly BranchAccessService _branchAccess;
 
-        public PurchaseOrdersController(AppDbContext context)
+        public PurchaseOrdersController(
+            AppDbContext context,
+            IAccountingService accountingService,
+            BranchAccessService branchAccess)
         {
             _context = context;
+            _accountingService = accountingService;
+            _branchAccess = branchAccess;
         }
 
         // 1. GET: api/PurchaseOrders
@@ -23,9 +32,25 @@ namespace EnterpriseERP.API.Controllers
             [FromQuery] DateTime? endDate = null,
             [FromQuery] int? supplierId = null,
             [FromQuery] string? status = null,
-            [FromQuery] string? search = null)
+            [FromQuery] string? search = null,
+            [FromQuery] int? branchId = null)
         {
             var query = _context.PurchaseOrders.AsNoTracking().AsQueryable();
+            var effectiveBranchId = ErpBranch.ResolveBranchId(HttpContext, branchId);
+            if (effectiveBranchId.HasValue)
+            {
+                if (!await _branchAccess.CanAccessBranchAsync(HttpContext, effectiveBranchId.Value))
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بعرض مشتريات هذا الفرع." });
+                }
+                query = query.Where(order => order.BranchID == effectiveBranchId.Value);
+            }
+            else if (ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                var accessibleBranchIds = await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
+                query = query.Where(order => order.BranchID.HasValue &&
+                    accessibleBranchIds.Contains(order.BranchID.Value));
+            }
 
             if (startDate.HasValue)
             {
@@ -82,6 +107,8 @@ namespace EnterpriseERP.API.Controllers
                 Status = o.Status,
                 ProductID = o.ProductID,
                 ProductName = o.ProductID.HasValue && productsMap.TryGetValue(o.ProductID.Value, out var pName) ? pName : null,
+                BranchID = o.BranchID,
+                WarehouseID = o.WarehouseID,
                 Quantity = o.Quantity,
                 UnitPrice = o.UnitPrice,
                 Notes = o.Notes
@@ -103,6 +130,12 @@ namespace EnterpriseERP.API.Controllers
             if (order == null)
             {
                 return NotFound(new { message = $"أمر الشراء #{id} غير موجود." });
+            }
+            if (ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin &&
+                (!order.BranchID.HasValue ||
+                 !await _branchAccess.CanAccessBranchAsync(HttpContext, order.BranchID.Value)))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بعرض أمر الشراء هذا." });
             }
 
             var supplier = await _context.Suppliers.FindAsync(order.SupplierID);
@@ -127,6 +160,8 @@ namespace EnterpriseERP.API.Controllers
                 Status = order.Status,
                 ProductID = order.ProductID,
                 ProductName = productName,
+                BranchID = order.BranchID,
+                WarehouseID = order.WarehouseID,
                 Quantity = order.Quantity,
                 UnitPrice = order.UnitPrice,
                 Notes = order.Notes,
@@ -136,6 +171,7 @@ namespace EnterpriseERP.API.Controllers
 
         // 3. POST: api/PurchaseOrders
         [HttpPost]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Warehouse)]
         public async Task<ActionResult<PurchaseOrder>> PostPurchaseOrder([FromBody] CreatePurchaseOrderRequest req)
         {
             if (!ModelState.IsValid)
@@ -175,78 +211,91 @@ namespace EnterpriseERP.API.Controllers
                 order.TotalAmount = order.Quantity.Value * order.UnitPrice.Value;
             }
 
-            _context.PurchaseOrders.Add(order);
-            await _context.SaveChangesAsync();
-
             // Automated Stock Sync:
             // "Creating a confirmed Purchase Order must automatically increase the StockQuantity of the corresponding products in the database."
             bool isConfirmed = string.Equals(order.Status, "Confirmed", StringComparison.OrdinalIgnoreCase) ||
                                string.Equals(order.Status, "Received", StringComparison.OrdinalIgnoreCase);
+            if (isConfirmed && order.TotalAmount <= 0m && req.Items != null)
+            {
+                order.TotalAmount = req.Items.Sum(item => item.Quantity * item.UnitPrice);
+            }
+            if (isConfirmed && order.TotalAmount <= 0m)
+            {
+                return BadRequest(new { message = "إجمالي أمر الشراء المؤكد يجب أن يكون أكبر من صفر." });
+            }
+
+            var destinationResolution = await ResolveDestinationWarehouseAsync(
+                req.BranchID,
+                req.WarehouseID,
+                isConfirmed);
+            if (destinationResolution.Error != null)
+            {
+                return destinationResolution.Error;
+            }
+            order.BranchID = destinationResolution.BranchId;
+            order.WarehouseID = destinationResolution.WarehouseId;
+
+            var purchaseLines = req.Items is { Count: > 0 }
+                ? req.Items
+                : order.ProductID.HasValue && order.Quantity.GetValueOrDefault() > 0
+                    ? new List<PurchaseOrderItemRequest>
+                    {
+                        new()
+                        {
+                            ProductID = order.ProductID.Value,
+                            Quantity = order.Quantity!.Value,
+                            UnitPrice = order.UnitPrice ?? 0m
+                        }
+                    }
+                    : new List<PurchaseOrderItemRequest>();
+
+            foreach (var item in purchaseLines)
+            {
+                if (item.ProductID <= 0 || item.Quantity <= 0 ||
+                    !await _context.Products.AnyAsync(product => product.ProductID == item.ProductID && product.IsActive))
+                {
+                    return BadRequest(new { message = "تحتوي بنود الشراء على صنف غير صالح أو كمية غير موجبة." });
+                }
+            }
+            if (isConfirmed && purchaseLines.Count == 0)
+            {
+                return BadRequest(new { message = "يجب إضافة بند صنف قبل تأكيد أمر الشراء." });
+            }
 
             var stockChanges = new List<string>();
-
-            if (isConfirmed)
+            await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            try
             {
-                // Single product attached directly to purchase order
-                if (order.ProductID.HasValue && order.Quantity.HasValue && order.Quantity.Value > 0)
-                {
-                    var product = await _context.Products.FindAsync(order.ProductID.Value);
-                    if (product != null)
-                    {
-                        product.StockQuantity += order.Quantity.Value;
-                        stockChanges.Add($"{product.ProductName} (+{order.Quantity.Value})");
-
-                        // Also reflect in warehouse stock if default warehouse exists
-                        var defaultStock = await _context.ProductStock.FirstOrDefaultAsync(ps => ps.ProductID == product.ProductID);
-                        if (defaultStock != null)
-                        {
-                            defaultStock.QuantityOnHand += order.Quantity.Value;
-                        }
-                    }
-                }
-
-                // Multiple line items if provided
-                if (req.Items != null && req.Items.Count > 0)
-                {
-                    foreach (var item in req.Items)
-                    {
-                        var poItem = new PurchaseOrderItem
-                        {
-                            PurchaseOrderID = order.PurchaseOrderID,
-                            ProductID = item.ProductID,
-                            Quantity = item.Quantity,
-                            UnitPrice = item.UnitPrice
-                        };
-                        _context.PurchaseOrderItems.Add(poItem);
-
-                        var prd = await _context.Products.FindAsync(item.ProductID);
-                        if (prd != null && item.Quantity > 0)
-                        {
-                            prd.StockQuantity += item.Quantity;
-                            stockChanges.Add($"{prd.ProductName} (+{item.Quantity})");
-
-                            var ps = await _context.ProductStock.FirstOrDefaultAsync(s => s.ProductID == prd.ProductID);
-                            if (ps != null)
-                            {
-                                ps.QuantityOnHand += item.Quantity;
-                            }
-                        }
-                    }
-                }
-
-                // Automatically generate JournalEntry for Accounting
-                var journalEntry = new JournalEntry
-                {
-                    TransactionDate = order.OrderDate,
-                    Description = $"فاتورة مشتريات #{order.OrderNumber} من {supplier.SupplierName}",
-                    Amount = order.TotalAmount,
-                    Type = "Purchase",
-                    ReferenceNumber = order.OrderNumber,
-                    CreatedBy = "System Automated Sync"
-                };
-                _context.JournalEntries.Add(journalEntry);
-
+                _context.PurchaseOrders.Add(order);
                 await _context.SaveChangesAsync();
+
+                if (req.Items is { Count: > 0 })
+                {
+                    _context.PurchaseOrderItems.AddRange(req.Items.Select(item => new PurchaseOrderItem
+                    {
+                        PurchaseOrderID = order.PurchaseOrderID,
+                        ProductID = item.ProductID,
+                        Quantity = item.Quantity,
+                        UnitPrice = item.UnitPrice
+                    }));
+                    await _context.SaveChangesAsync();
+                }
+
+                if (isConfirmed)
+                {
+                    await ReceivePurchaseStockAsync(order, purchaseLines, stockChanges);
+                    await _accountingService.PostPurchaseOrderAsync(
+                        order,
+                        supplier.SupplierName,
+                        ErpRoles.ResolveActorName(HttpContext));
+                }
+
+                await transaction.CommitAsync();
+            }
+            catch (InvalidOperationException ex)
+            {
+                await transaction.RollbackAsync();
+                return BadRequest(new { message = ex.Message });
             }
 
             var stockDetails = stockChanges.Count > 0 
@@ -266,6 +315,7 @@ namespace EnterpriseERP.API.Controllers
 
         // 4. PUT: api/PurchaseOrders/5 - Safe scalar update
         [HttpPut("{id:int}")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Warehouse)]
         public async Task<IActionResult> PutPurchaseOrder(int id, [FromBody] UpdatePurchaseOrderRequest req)
         {
             if (id <= 0)
@@ -278,51 +328,135 @@ namespace EnterpriseERP.API.Controllers
             {
                 return NotFound(new { message = $"أمر الشراء #{id} غير موجود." });
             }
+            if (ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin &&
+                (!existing.BranchID.HasValue ||
+                 !await _branchAccess.CanAccessBranchAsync(HttpContext, existing.BranchID.Value)))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بتعديل أمر الشراء هذا." });
+            }
 
             var oldStatus = existing.Status;
             var newStatus = string.IsNullOrWhiteSpace(req.Status) ? existing.Status : req.Status.Trim();
 
-            existing.SupplierID = req.SupplierID > 0 ? req.SupplierID : existing.SupplierID;
-            existing.Status = newStatus;
-            existing.TotalAmount = req.TotalAmount >= 0 ? req.TotalAmount : existing.TotalAmount;
-            existing.Notes = req.Notes ?? existing.Notes;
-            if (req.OrderDate != default) existing.OrderDate = req.OrderDate;
-            if (req.ProductID.HasValue) existing.ProductID = req.ProductID;
-            if (req.Quantity.HasValue) existing.Quantity = req.Quantity;
-            if (req.UnitPrice.HasValue) existing.UnitPrice = req.UnitPrice;
-
-            // Automated Stock Sync on confirmation transition
             bool wasConfirmed = string.Equals(oldStatus, "Confirmed", StringComparison.OrdinalIgnoreCase) ||
                                 string.Equals(oldStatus, "Received", StringComparison.OrdinalIgnoreCase);
             bool isNowConfirmed = string.Equals(newStatus, "Confirmed", StringComparison.OrdinalIgnoreCase) ||
                                   string.Equals(newStatus, "Received", StringComparison.OrdinalIgnoreCase);
-
-            string syncNote = "";
-            if (!wasConfirmed && isNowConfirmed && existing.ProductID.HasValue && existing.Quantity.HasValue)
+            if (wasConfirmed && !isNowConfirmed)
             {
-                var prd = await _context.Products.FindAsync(existing.ProductID.Value);
-                if (prd != null)
-                {
-                    prd.StockQuantity += existing.Quantity.Value;
-                    syncNote = $" | تم زيادة رصيد مخزون {prd.ProductName} بمقدار ({existing.Quantity.Value}) عند تأكيد الفاتورة.";
-                }
+                return BadRequest(new { message = "لا يمكن إلغاء أمر شراء مرحّل دون عكس القيد المحاسبي وحركة المخزون." });
+            }
+            if (wasConfirmed &&
+                ((req.SupplierID > 0 && req.SupplierID != existing.SupplierID) ||
+                 req.TotalAmount != existing.TotalAmount ||
+                 (req.ProductID.HasValue && req.ProductID != existing.ProductID) ||
+                 (req.Quantity.HasValue && req.Quantity != existing.Quantity) ||
+                 (req.UnitPrice.HasValue && req.UnitPrice != existing.UnitPrice) ||
+                 (req.BranchID.HasValue && req.BranchID != existing.BranchID) ||
+                 (req.WarehouseID.HasValue && req.WarehouseID != existing.WarehouseID)))
+            {
+                return BadRequest(new { message = "لا يمكن تعديل بيانات مالية أو مخزنية لأمر شراء مرحّل." });
+            }
+            if (!wasConfirmed && isNowConfirmed && req.TotalAmount <= 0m && existing.TotalAmount <= 0m)
+            {
+                return BadRequest(new { message = "إجمالي أمر الشراء المؤكد يجب أن يكون أكبر من صفر." });
             }
 
-            await _context.SaveChangesAsync();
+            var destinationResolution = await ResolveDestinationWarehouseAsync(
+                req.BranchID ?? existing.BranchID,
+                req.WarehouseID ?? existing.WarehouseID,
+                isNowConfirmed);
+            if (destinationResolution.Error != null)
+            {
+                return destinationResolution.Error;
+            }
 
-            await AuditHelper.LogAsync(
-                _context,
-                "UPDATE",
-                "PurchaseOrder",
-                id.ToString(),
-                $"تم تعديل أمر الشراء #{existing.OrderNumber} (الحالة: {newStatus}){syncNote}"
-            );
+            await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            try
+            {
+                existing.SupplierID = req.SupplierID > 0 ? req.SupplierID : existing.SupplierID;
+                existing.Status = newStatus;
+                existing.TotalAmount = req.TotalAmount >= 0 ? req.TotalAmount : existing.TotalAmount;
+                existing.Notes = req.Notes ?? existing.Notes;
+                existing.BranchID = destinationResolution.BranchId;
+                existing.WarehouseID = destinationResolution.WarehouseId;
+                if (req.OrderDate != default) existing.OrderDate = req.OrderDate;
+                if (req.ProductID.HasValue) existing.ProductID = req.ProductID;
+                if (req.Quantity.HasValue) existing.Quantity = req.Quantity;
+                if (req.UnitPrice.HasValue) existing.UnitPrice = req.UnitPrice;
 
-            return NoContent();
+                string syncNote = "";
+                if (!wasConfirmed && isNowConfirmed)
+                {
+                    var purchaseLines = await _context.PurchaseOrderItems
+                        .Where(item => item.PurchaseOrderID == existing.PurchaseOrderID)
+                        .Select(item => new PurchaseOrderItemRequest
+                        {
+                            ProductID = item.ProductID,
+                            Quantity = item.Quantity,
+                            UnitPrice = item.UnitPrice
+                        })
+                        .ToListAsync();
+                    if (purchaseLines.Count == 0 &&
+                        existing.ProductID.HasValue &&
+                        existing.Quantity.GetValueOrDefault() > 0)
+                    {
+                        purchaseLines.Add(new PurchaseOrderItemRequest
+                        {
+                            ProductID = existing.ProductID.Value,
+                            Quantity = existing.Quantity!.Value,
+                            UnitPrice = existing.UnitPrice ?? 0m
+                        });
+                    }
+                    if (purchaseLines.Count == 0)
+                    {
+                        await transaction.RollbackAsync();
+                        return BadRequest(new { message = "يجب إضافة بند صنف قبل تأكيد أمر الشراء." });
+                    }
+
+                    var stockChanges = new List<string>();
+                    await ReceivePurchaseStockAsync(existing, purchaseLines, stockChanges);
+                    syncNote = stockChanges.Count > 0
+                        ? $" | تم استلام المخزون إلى المستودع #{existing.WarehouseID}: {string.Join(", ", stockChanges)}"
+                        : "";
+                }
+
+                await _context.SaveChangesAsync();
+                if (!wasConfirmed && isNowConfirmed)
+                {
+                    var supplier = await _context.Suppliers.FindAsync(existing.SupplierID);
+                    if (supplier == null)
+                    {
+                        await transaction.RollbackAsync();
+                        return BadRequest(new { message = $"المورد ذو المعرّف #{existing.SupplierID} غير موجود." });
+                    }
+                    await _accountingService.PostPurchaseOrderAsync(
+                        existing,
+                        supplier.SupplierName,
+                        ErpRoles.ResolveActorName(HttpContext));
+                }
+
+                await transaction.CommitAsync();
+                await AuditHelper.LogAsync(
+                    _context,
+                    "UPDATE",
+                    "PurchaseOrder",
+                    id.ToString(),
+                    $"تم تعديل أمر الشراء #{existing.OrderNumber} (الحالة: {newStatus}){syncNote}"
+                );
+
+                return NoContent();
+            }
+            catch (InvalidOperationException ex)
+            {
+                await transaction.RollbackAsync();
+                return BadRequest(new { message = ex.Message });
+            }
         }
 
         // 5. DELETE: api/PurchaseOrders/5
         [HttpDelete("{id:int}")]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant)]
         public async Task<IActionResult> DeletePurchaseOrder(int id)
         {
             if (id <= 0)
@@ -334,6 +468,17 @@ namespace EnterpriseERP.API.Controllers
             if (order == null)
             {
                 return NotFound(new { message = $"أمر الشراء #{id} غير موجود." });
+            }
+            if (ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin &&
+                (!order.BranchID.HasValue ||
+                 !await _branchAccess.CanAccessBranchAsync(HttpContext, order.BranchID.Value)))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بحذف أمر الشراء هذا." });
+            }
+            if (string.Equals(order.Status, "Confirmed", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(order.Status, "Received", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new { message = "لا يمكن حذف أمر شراء مرحّل محاسبياً أو مخزنياً." });
             }
 
             // Remove child items
@@ -356,6 +501,169 @@ namespace EnterpriseERP.API.Controllers
 
             return NoContent();
         }
+
+        private async Task<(int? BranchId, int? WarehouseId, ActionResult? Error)> ResolveDestinationWarehouseAsync(
+            int? requestedBranchId,
+            int? requestedWarehouseId,
+            bool required)
+        {
+            var branchId = ErpBranch.ResolveBranchId(HttpContext, requestedBranchId);
+            if (!branchId.HasValue && ErpRoles.ResolveRole(HttpContext) != ErpRoles.Admin)
+            {
+                var accessibleBranchIds = await _branchAccess.GetAccessibleBranchIdsAsync(HttpContext);
+                if (accessibleBranchIds.Count == 0)
+                {
+                    return (null, null, StatusCode(StatusCodes.Status403Forbidden, new { message = "لا يوجد لديك فرع نشط ومصرح به." }));
+                }
+                if (accessibleBranchIds.Count > 1)
+                {
+                    return (null, null, BadRequest(new { message = "يرجى اختيار الفرع لأمر الشراء." }));
+                }
+                branchId = accessibleBranchIds[0];
+            }
+
+            if (branchId.HasValue)
+            {
+                if (!await _context.Branches.AnyAsync(branch => branch.BranchID == branchId.Value && branch.IsActive))
+                {
+                    return (null, null, BadRequest(new { message = "الفرع المحدد غير موجود أو غير نشط." }));
+                }
+                if (!await _branchAccess.CanAccessBranchAsync(HttpContext, branchId.Value))
+                {
+                    return (null, null, StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بإدارة مشتريات هذا الفرع." }));
+                }
+            }
+
+            Warehouse? warehouse = null;
+            if (requestedWarehouseId.HasValue)
+            {
+                warehouse = await _context.Warehouses.FindAsync(requestedWarehouseId.Value);
+                if (warehouse == null)
+                {
+                    return (null, null, BadRequest(new { message = "المستودع المحدد غير موجود." }));
+                }
+            }
+            else if (branchId.HasValue)
+            {
+                var branchWarehouses = await _context.Warehouses
+                    .Where(item => item.BranchID == branchId.Value)
+                    .OrderBy(item => item.WarehouseID)
+                    .Take(2)
+                    .ToListAsync();
+                if (branchWarehouses.Count == 1)
+                {
+                    warehouse = branchWarehouses[0];
+                }
+                else if (required)
+                {
+                    return (null, null, BadRequest(new { message = "يجب تحديد المستودع لاستلام أمر الشراء." }));
+                }
+            }
+
+            if (warehouse != null)
+            {
+                if (!warehouse.BranchID.HasValue)
+                {
+                    return (null, null, BadRequest(new { message = "يجب ربط المستودع بفرع قبل استلام المشتريات." }));
+                }
+                if (branchId.HasValue && warehouse.BranchID.Value != branchId.Value)
+                {
+                    return (null, null, BadRequest(new { message = "المستودع لا يتبع الفرع المحدد." }));
+                }
+                branchId ??= warehouse.BranchID;
+            }
+
+            if (required && warehouse == null)
+            {
+                return (null, null, BadRequest(new { message = "يجب تحديد مستودع مرتبط بفرع قبل تأكيد أمر الشراء." }));
+            }
+
+            if (branchId.HasValue)
+            {
+                if (!await _context.Branches.AnyAsync(branch => branch.BranchID == branchId.Value && branch.IsActive))
+                {
+                    return (null, null, BadRequest(new { message = "الفرع المحدد غير موجود أو غير نشط." }));
+                }
+                if (!await _branchAccess.CanAccessBranchAsync(HttpContext, branchId.Value))
+                {
+                    return (null, null, StatusCode(StatusCodes.Status403Forbidden, new { message = "غير مصرح لك بإدارة مشتريات هذا الفرع." }));
+                }
+            }
+
+            return (branchId, warehouse?.WarehouseID, null);
+        }
+
+        private async Task ReceivePurchaseStockAsync(
+            PurchaseOrder order,
+            IReadOnlyCollection<PurchaseOrderItemRequest> purchaseLines,
+            ICollection<string> stockChanges)
+        {
+            if (!order.WarehouseID.HasValue)
+            {
+                throw new InvalidOperationException("لم يتم تحديد مستودع لاستلام أمر الشراء.");
+            }
+
+            var movements = new List<StockMovement>();
+            foreach (var line in purchaseLines)
+            {
+                if (line.Quantity <= 0)
+                {
+                    throw new InvalidOperationException("كمية بند الشراء يجب أن تكون أكبر من صفر.");
+                }
+
+                var product = await _context.Products
+                    .FirstOrDefaultAsync(item => item.ProductID == line.ProductID && item.IsActive);
+                if (product == null)
+                {
+                    throw new InvalidOperationException($"الصنف #{line.ProductID} غير موجود أو غير نشط.");
+                }
+                if (line.Quantity > int.MaxValue - product.StockQuantity)
+                {
+                    throw new InvalidOperationException($"كمية الاستلام تتجاوز الحد الأقصى لمخزون الصنف '{product.ProductName}'.");
+                }
+
+                var stock = await _context.ProductStock.FirstOrDefaultAsync(item =>
+                    item.ProductID == line.ProductID && item.WarehouseID == order.WarehouseID.Value);
+                if (stock == null)
+                {
+                    stock = new ProductStock
+                    {
+                        ProductID = line.ProductID,
+                        WarehouseID = order.WarehouseID.Value,
+                        QuantityOnHand = 0m,
+                        QuantityReserved = 0m
+                    };
+                    _context.ProductStock.Add(stock);
+                }
+                stock.QuantityOnHand += line.Quantity;
+                product.StockQuantity += line.Quantity;
+                stockChanges.Add($"{product.ProductName} (+{line.Quantity})");
+
+                movements.Add(new StockMovement
+                {
+                    ProductID = line.ProductID,
+                    MovementType = "StockIn",
+                    DestinationWarehouseID = order.WarehouseID,
+                    Quantity = line.Quantity,
+                    Reference = order.OrderNumber,
+                    Reason = "Purchase order receipt",
+                    CreatedBy = ErpRoles.ResolveActorName(HttpContext)
+                });
+            }
+
+            _context.StockMovements.AddRange(movements);
+            await _context.SaveChangesAsync();
+            _context.AuditLogs.AddRange(movements.Select(movement => new AuditLog
+            {
+                Action = "STOCKIN",
+                EntityName = "StockMovement",
+                EntityID = movement.StockMovementID.ToString(),
+                Timestamp = movement.CreatedAt,
+                PerformedBy = movement.CreatedBy,
+                Details = $"Purchase receipt {order.OrderNumber}: product #{movement.ProductID}, quantity {movement.Quantity}, warehouse #{order.WarehouseID}."
+            }));
+            await _context.SaveChangesAsync();
+        }
     }
 
     public class CreatePurchaseOrderRequest
@@ -369,6 +677,8 @@ namespace EnterpriseERP.API.Controllers
         public int? Quantity { get; set; }
         public decimal? UnitPrice { get; set; }
         public string? Notes { get; set; }
+        public int? BranchID { get; set; }
+        public int? WarehouseID { get; set; }
         public List<PurchaseOrderItemRequest>? Items { get; set; }
     }
 
@@ -389,6 +699,8 @@ namespace EnterpriseERP.API.Controllers
         public int? Quantity { get; set; }
         public decimal? UnitPrice { get; set; }
         public string? Notes { get; set; }
+        public int? BranchID { get; set; }
+        public int? WarehouseID { get; set; }
     }
 
     public class PurchaseOrderResponseDto
@@ -405,6 +717,8 @@ namespace EnterpriseERP.API.Controllers
         public int? Quantity { get; set; }
         public decimal? UnitPrice { get; set; }
         public string? Notes { get; set; }
+        public int? BranchID { get; set; }
+        public int? WarehouseID { get; set; }
     }
 
     public class PurchaseOrderDetailDto : PurchaseOrderResponseDto

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using EnterpriseERP.API.Data;
+using EnterpriseERP.API.Services;
 
 namespace EnterpriseERP.API.Controllers
 {
@@ -24,6 +25,7 @@ namespace EnterpriseERP.API.Controllers
 
         // 2. إضافة بند جديد لأمر البيع (POST)
         [HttpPost]
+        [RequireRole(ErpRoles.Admin, ErpRoles.Accountant, ErpRoles.Sales)]
         public async Task<ActionResult<SalesOrderItem>> PostSalesOrderItem(SalesOrderItem item)
         {
             _context.SalesOrderItems.Add(item);
